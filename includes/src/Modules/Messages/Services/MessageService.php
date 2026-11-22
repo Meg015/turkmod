@@ -344,7 +344,7 @@ final class MessageService
     /**
      * @return array{success:bool,message:string,thread_id:int,message_id:int}
      */
-    public function sendMessage(PDO $pdo, int $senderUserId, int $targetUserId, string $body, string $baseUri = '', bool $notifyRecipient = true): array
+    public function sendMessage(PDO $pdo, int $senderUserId, int $targetUserId, string $body, string $baseUri = '', bool $notifyRecipient = true, bool $allowInactiveRecipient = false): array
     {
         if ($senderUserId <= 0) {
             return ['success' => false, 'message' => 'Mesaj gonderebilmek icin giris yapmalisiniz.', 'thread_id' => 0, 'message_id' => 0];
@@ -363,7 +363,7 @@ final class MessageService
         }
 
         $targetUser = $this->lookupUser($pdo, $targetUserId);
-        if (!$this->isUserMessageEligible($targetUser)) {
+        if (!$this->isUserMessageEligible($targetUser, $allowInactiveRecipient)) {
             return ['success' => false, 'message' => 'Mesaj gonderilecek kullanici su anda uygun degil.', 'thread_id' => 0, 'message_id' => 0];
         }
 
@@ -1138,14 +1138,15 @@ final class MessageService
     /**
      * @param array<string,mixed>|null $user
      */
-    private function isUserMessageEligible(?array $user): bool
+    private function isUserMessageEligible(?array $user, bool $allowInactive = false): bool
     {
         if (!is_array($user) || (int) ($user['id'] ?? 0) <= 0) {
             return false;
         }
 
         $status = strtolower(trim((string) ($user['status'] ?? 'active')));
-        if ($status !== '' && !in_array($status, ['active'], true)) {
+        $allowedStatuses = $allowInactive ? ['active', 'inactive'] : ['active'];
+        if ($status !== '' && !in_array($status, $allowedStatuses, true)) {
             return false;
         }
 

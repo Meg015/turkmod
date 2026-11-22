@@ -8,6 +8,12 @@ adminRequirePermission('scraper.view', 'İçerik botunu görüntülemek için ge
 $pageTitle = 'İçerik Botu';
 $sites = getScraperSites($pdo);
 $mappings = getScraperMappings($pdo);
+$activeSiteIds = array_fill_keys(array_column(array_filter($sites, static fn (array $site): bool => $site['status'] === 'active'), 'id'), true);
+$activeMappings = array_values(array_filter($mappings, static fn (array $mapping): bool =>
+    isset($activeSiteIds[(int) $mapping['bot_site_id']])
+    && $mapping['status'] === 'active'
+    && !empty($mapping['local_category_id'])
+));
 $jobs = getScraperJobs($pdo, null, 10);
 $imports = getScraperImports($pdo, null, null, 50);
 $stats = getScraperStats($pdo);
@@ -21,7 +27,7 @@ foreach ($categories as $category) {
         $categoryHasChildren[$parentId] = true;
     }
 }
-$categoryOptionsHtml = static function (string $placeholder, int $selectedId = 0) use ($categories, $categoryHasChildren): string {
+$categoryOptionsHtml = static function (string $placeholder, int $selectedId = 0, bool $includeGroups = false) use ($categories, $categoryHasChildren): string {
     $html = '<option value="">' . htmlspecialchars($placeholder, ENT_QUOTES, 'UTF-8') . '</option>';
     $optgroupOpen = false;
 
@@ -39,6 +45,10 @@ $categoryOptionsHtml = static function (string $placeholder, int $selectedId = 0
             }
             $html .= '<optgroup label="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '">';
             $optgroupOpen = true;
+            if ($includeGroups) {
+                $html .= '<option value="' . $id . '"' . ($id === $selectedId ? ' selected' : '') . '>'
+                    . htmlspecialchars($name . ' (üst kategori)', ENT_QUOTES, 'UTF-8') . '</option>';
+            }
             continue;
         }
 
@@ -102,7 +112,6 @@ $scraperMappingGameMeta = static function (string $categoryName): array {
 };
 $scraperMappingGroupInfo = static function (array $mapping) use ($scraperMappingGameMeta): array {
     $siteId = (int) ($mapping['bot_site_id'] ?? 0);
-    $siteName = trim((string) ($mapping['site_name'] ?? ''));
     $parentId = (int) ($mapping['local_parent_category_id'] ?? 0);
     $localId = (int) ($mapping['local_category_id'] ?? 0);
     $parentName = trim((string) ($mapping['local_parent_category_name'] ?? ''));
@@ -113,55 +122,18 @@ $scraperMappingGroupInfo = static function (array $mapping) use ($scraperMapping
 
     return [
         'key' => $siteId . ':' . $groupId . ':' . $groupName,
-        'site' => $siteName !== '' ? $siteName : 'Bilinmeyen site',
         'category' => $groupName,
         'game_code' => $game['code'],
         'game_tone' => $game['tone'],
         'game_icon' => $game['icon'],
     ];
 };
-$scraperMappingRemoteHtml = static function (array $mapping): string {
-    $url = trim((string) ($mapping['remote_category_url'] ?? ''));
-    $host = (string) (parse_url($url, PHP_URL_HOST) ?: '');
-    $path = trim((string) (parse_url($url, PHP_URL_PATH) ?: ''), '/');
-    $parts = $path === '' ? [] : array_values(array_filter(explode('/', $path)));
-    $slug = $parts === [] ? $url : (string) end($parts);
-    $label = ($host !== '' ? $host . ' / ' : '') . $slug;
-    $prefix = trim((string) ($mapping['title_prefix'] ?? ''));
-
-    $html = '<div class="scraper-url-cell">'
-        . '<a href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '" target="_blank" class="scraper-url-title">'
-        . '<i class="bi bi-box-arrow-up-right"></i> '
-        . htmlspecialchars($label, ENT_QUOTES, 'UTF-8')
-        . '</a>'
-        . '<span class="scraper-url-full">' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '</span>';
-    if ($prefix !== '') {
-        $html .= '<span class="admin-badge admin-badge-secondary scraper-prefix-badge"><i class="bi bi-type"></i> '
-            . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8')
-            . '</span>';
-    }
-    $html .= '</div>';
-
-    return $html;
-};
-$scraperMappingLocalHtml = static function (array $mapping): string {
-    $parentName = trim((string) ($mapping['local_parent_category_name'] ?? ''));
-    $localName = trim((string) ($mapping['local_category_name'] ?? 'Bilinmiyor'));
-
-    $html = '<div class="scraper-local-category">';
-    if ($parentName !== '') {
-        $html .= '<span class="scraper-local-parent">' . htmlspecialchars($parentName, ENT_QUOTES, 'UTF-8') . '</span>';
-    }
-    $html .= '<span class="admin-badge admin-badge-info scraper-local-child">'
-        . htmlspecialchars($localName !== '' ? $localName : 'Bilinmiyor', ENT_QUOTES, 'UTF-8')
-        . '</span></div>';
-
-    return $html;
-};
-$scraperMappingGroupCounts = [];
+$groupsBySite = [];
 foreach ($mappings as $mapping) {
+    $siteId = (int) $mapping['bot_site_id'];
     $group = $scraperMappingGroupInfo($mapping);
-    $scraperMappingGroupCounts[$group['key']] = ($scraperMappingGroupCounts[$group['key']] ?? 0) + 1;
+    $groupsBySite[$siteId][$group['key']]['meta'] = $group;
+    $groupsBySite[$siteId][$group['key']]['mappings'][] = $mapping;
 }
 $scraperDateInfo = static function (mixed $value): array {
     $raw = trim((string) $value);
@@ -230,7 +202,7 @@ require_once __DIR__ . '/header.php';
         <a class="bot-tab scraper-tab-link" data-tab="mappings"><i class="bi bi-diagram-2"></i>Eşlemeler</a>
         <a class="bot-tab scraper-tab-link" data-tab="scrape"><i class="bi bi-cloud-download"></i>Toplu İçerik Çek</a>
         <a class="bot-tab scraper-tab-link" data-tab="scrape-all"><i class="bi bi-collection-play"></i>Tüm Kategorilerden Çek</a>
-        <a class="bot-tab scraper-tab-link" data-tab="imports"><i class="bi bi-journal-text"></i>Bot Logları</a>
+        <a class="bot-tab scraper-tab-link" data-tab="imports"><i class="bi bi-journal-text"></i>Bot Kayıtları</a>
         <a class="bot-tab scraper-tab-link" data-tab="settings"><i class="bi bi-gear"></i>Bot Ayarları</a>
     </div>
 
@@ -298,7 +270,7 @@ require_once __DIR__ . '/header.php';
                                     <input type="text" id="site_name" name="name" class="ui-admin-form-control" required>
                                 </div>
                                 <div class="col-md-4">
-                                    <label class="ui-admin-form-label">Base URL</label>
+                                    <label class="ui-admin-form-label">Site Adresi</label>
                                     <input type="url" id="site_base_url" name="base_url" class="ui-admin-form-control" placeholder="https://example.com" required>
                                 </div>
                                 <div class="col-md-4">
@@ -323,12 +295,12 @@ require_once __DIR__ . '/header.php';
                         ]) ?>
                         <div class="row g-3">
                             <div class="col-md-6"><label class="ui-admin-form-label">Konu Listesi (Kapsayıcı)</label><input type="text" id="sel_topic_list" name="sel_topic_list" class="ui-admin-form-control" placeholder=".article-list .item"></div>
-                            <div class="col-md-6"><label class="ui-admin-form-label">Konu Linki</label><input type="text" id="sel_topic_link" name="sel_topic_link" class="ui-admin-form-control" placeholder="a.title"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">Konu Bağlantısı</label><input type="text" id="sel_topic_link" name="sel_topic_link" class="ui-admin-form-control" placeholder="a.title"></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">İçerik Başlığı</label><input type="text" id="sel_title" name="sel_title" class="ui-admin-form-control" placeholder="h1.post-title"></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">İçerik Gövdesi</label><input type="text" id="sel_content" name="sel_content" class="ui-admin-form-control" placeholder=".post-content"></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">Resimler (Galeri)</label><input type="text" id="sel_images" name="sel_images" class="ui-admin-form-control" placeholder=".post-gallery img"></div>
-                            <div class="col-md-6"><label class="ui-admin-form-label">İndirme Linkleri</label><input type="text" id="sel_download_links" name="sel_download_links" class="ui-admin-form-control" placeholder="a.download-btn"></div>
-                            <div class="col-md-6"><label class="ui-admin-form-label">Sayfalama Sonraki Linki</label><input type="text" id="sel_pagination" name="sel_pagination" class="ui-admin-form-control" placeholder=".pagination a.next"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">İndirme Bağlantıları</label><input type="text" id="sel_download_links" name="sel_download_links" class="ui-admin-form-control" placeholder="a.download-btn"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">Sonraki Sayfa Bağlantısı</label><input type="text" id="sel_pagination" name="sel_pagination" class="ui-admin-form-control" placeholder=".pagination a.next"></div>
                         </div>
                         <?= adminRenderSettingsCardClose() ?>
                     </div>
@@ -339,10 +311,10 @@ require_once __DIR__ . '/header.php';
                             'description' => 'Resim, dil ve çeviri ayarları',
                         ]) ?>
                             <div class="row g-3">
-                                <div class="col-md-4"><label class="ui-admin-form-label">Max Resim İndirme</label><input type="number" id="max_images" name="max_images" class="ui-admin-form-control" value="5"></div>
+                                <div class="col-md-4"><label class="ui-admin-form-label">En Fazla Görsel Sayısı</label><input type="number" id="max_images" name="max_images" class="ui-admin-form-control" value="5"></div>
                                 <div class="col-md-4"><label class="ui-admin-form-label">Kaynak Dil</label><input type="text" id="source_lang" name="source_lang" class="ui-admin-form-control" value="EN" placeholder="EN"></div>
                                 <div class="col-md-4"><label class="ui-admin-form-label">Hedef Dil</label><input type="text" id="target_lang" name="target_lang" class="ui-admin-form-control" value="TR" placeholder="TR"></div>
-                                <div class="col-12"><label class="ui-admin-switch"><input type="checkbox" id="translate" name="translate" value="1"><span class="ui-admin-switch-label">Bu site için çeviriyi aktifleştir</span></label></div>
+                                <div class="col-12"><label class="ui-admin-switch"><input type="checkbox" id="translate" name="translate" value="1"><span class="ui-admin-switch-label">Bu site için çeviriyi etkinleştir</span></label></div>
                             </div>
                         <?= adminRenderSettingsCardClose() ?>
                     </div>
@@ -356,8 +328,8 @@ require_once __DIR__ . '/header.php';
                         <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline scraper-button-offset" data-scraper-action="add-replace-rule"><i class="bi bi-plus-circle"></i> Bul Değiştir Kuralı Ekle</button>
                         <hr>
                         <div class="row g-4 scraper-advanced-fields">
-                            <div class="col-md-6"><label class="ui-admin-form-label">Başlık ablonu</label><input type="text" id="title_template" name="title_template" class="ui-admin-form-control" placeholder="{title} Türkçe Mod"></div>
-                            <div class="col-md-6"><label class="ui-admin-form-label">HTML Selector Temizle</label><input type="text" id="remove_selectors" name="remove_selectors" class="ui-admin-form-control" placeholder=".ads, .share-buttons"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">Başlık Şablonu</label><input type="text" id="title_template" name="title_template" class="ui-admin-form-control" placeholder="{title} Türkçe Mod"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">Kaldırılacak HTML Öğeleri</label><input type="text" id="remove_selectors" name="remove_selectors" class="ui-admin-form-control" placeholder=".ads, .share-buttons"></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">İçerik Başına Ekle</label><textarea id="content_prepend" name="content_prepend" class="ui-admin-form-control" rows="3"></textarea></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">İçerik Sonuna Ekle</label><textarea id="content_append" name="content_append" class="ui-admin-form-control" rows="3"></textarea></div>
                             <div class="col-md-6"><label class="ui-admin-form-label">Bu Metinden Öncesini Sil</label><input type="text" id="trim_before_text" name="trim_before_text" class="ui-admin-form-control"></div>
@@ -365,10 +337,10 @@ require_once __DIR__ . '/header.php';
                             <div class="col-md-4"><label class="ui-admin-form-label">Varsayılan Kategori</label><select id="site_default_category_id" name="site_default_category_id" class="ui-admin-form-select"><?= $categoryOptionsHtml('Seçilmedi') ?></select></div>
                             <div class="col-md-4"><label class="ui-admin-form-label">Önizleme Aktarım Durumu</label><select id="site_default_status" name="site_default_status" class="ui-admin-form-select"><option value="">Genel yayın ayarını kullan</option><option value="draft">Taslak</option><option value="published">Yayında</option></select></div>
                             <div class="col-md-4"><label class="ui-admin-form-label">Varsayılan Yazar</label><select id="site_default_author_id" name="site_default_author_id" class="ui-admin-form-select"><option value="">Genel ayarı kullan</option><?php foreach ($botAuthors as $author): ?><option value="<?= (int)$author['id'] ?>"><?= htmlspecialchars($botAuthorLabel($author), ENT_QUOTES, 'UTF-8') ?></option><?php endforeach; ?></select></div>
-                            <div class="col-md-4"><label class="ui-admin-form-label">Görsel URL İçeriyorsa Atla</label><input type="text" id="skip_image_contains" name="skip_image_contains" class="ui-admin-form-control" placeholder="logo, avatar"></div>
-                            <div class="col-md-4"><label class="ui-admin-form-label">İzinli Görsel Domainleri</label><input type="text" id="allowed_image_domains" name="allowed_image_domains" class="ui-admin-form-control" placeholder="cdn.site.com"></div>
-                            <div class="col-md-4"><label class="ui-admin-form-label">Min Görsel Genişliği</label><input type="number" id="min_image_width" name="min_image_width" class="ui-admin-form-control" value="0" min="0"></div>
-                            <div class="col-md-6"><label class="ui-admin-form-label">Atlanacak Download Domainleri</label><input type="text" id="skip_download_domains" name="skip_download_domains" class="ui-admin-form-control" placeholder="badhost.com, ads.com"></div>
+                            <div class="col-md-4"><label class="ui-admin-form-label">Görsel Adresinde Bulunmaması Gereken İfadeler</label><input type="text" id="skip_image_contains" name="skip_image_contains" class="ui-admin-form-control" placeholder="logo, avatar"></div>
+                            <div class="col-md-4"><label class="ui-admin-form-label">İzinli Görsel Alan Adları</label><input type="text" id="allowed_image_domains" name="allowed_image_domains" class="ui-admin-form-control" placeholder="cdn.site.com"></div>
+                            <div class="col-md-4"><label class="ui-admin-form-label">En Az Görsel Genişliği</label><input type="number" id="min_image_width" name="min_image_width" class="ui-admin-form-control" value="0" min="0"></div>
+                            <div class="col-md-6"><label class="ui-admin-form-label">Atlanacak İndirme Alan Adları</label><input type="text" id="skip_download_domains" name="skip_download_domains" class="ui-admin-form-control" placeholder="badhost.com, ads.com"></div>
                             <div class="col-md-6">
                                 <label class="ui-admin-switch">
                                     <input type="checkbox" id="detect_author_enabled" name="detect_author_enabled" value="1" checked>
@@ -390,7 +362,7 @@ require_once __DIR__ . '/header.php';
                         <h6 class="mt-3 mb-2 scraper-section-title-sm">Otomatik Etiketler</h6>
                         <div id="autoTagsContainer" class="replace-rule-list"></div>
                         <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline mt-2" data-scraper-action="add-auto-tag"><i class="bi bi-plus-circle"></i> Etiket Kuralı Ekle</button>
-                        <h6 class="mt-3 mb-2 scraper-section-title-sm">Download Link Düzeltmeleri</h6>
+                        <h6 class="mt-3 mb-2 scraper-section-title-sm">İndirme Bağlantısı Düzeltmeleri</h6>
                         <div id="downloadLinkRulesContainer" class="replace-rule-list"></div>
                         <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline mt-2" data-scraper-action="add-download-link-rule"><i class="bi bi-plus-circle"></i> Download Kuralı Ekle</button>
                         </div>
@@ -408,7 +380,7 @@ require_once __DIR__ . '/header.php';
             <?= adminRenderTableOpen([
                 'ID',
                 'Site Adı',
-                'Base URL',
+                'Site Adresi',
                 'İçerik/Eşleme',
                 'Durum',
                 ['label' => 'İşlemler', 'class' => 'text-end'],
@@ -439,170 +411,9 @@ require_once __DIR__ . '/header.php';
     <?= adminRenderPanelClose('div') ?>
 </div>
 
-<div class="scraper-tab-pane" id="tab-mappings">
-    <?= adminRenderPanelOpen(['tag' => 'div', 'class' => 'mb-4', 'title' => 'Kategori Eşleme Ekle']) ?>
-            <form id="mappingForm" class="scraper-mapping-form">
-                <?= csrf_field() ?>
-                <input type="hidden" name="mapping_id" value="">
-                <div class="scraper-map-col">
-                    <label class="ui-admin-form-label">Kaynak Site</label>
-                    <select name="bot_site_id" class="ui-admin-form-select" required>
-                        <option value="">-- Site Seç --</option>
-                        <?php foreach ($sites as $s): ?><option value="<?= $s['id'] ?>"><?= htmlspecialchars($s['name']) ?></option><?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="scraper-map-col-wide">
-                    <label class="ui-admin-form-label">Uzak Kategori URL</label>
-                    <input type="url" name="remote_category_url" class="ui-admin-form-control" required placeholder="https://example.com/category/mods">
-                </div>
-                <div class="scraper-map-col">
-                    <label class="ui-admin-form-label">Yerel Kategori</label>
-                    <select name="local_category_id" class="ui-admin-form-select" required>
-                        <?= $categoryOptionsHtml('-- Hedef Kategori --') ?>
-                    </select>
-                </div>
-                <div class="scraper-map-col">
-                    <label class="ui-admin-form-label">Başlık Ön Eki</label>
-                    <input type="text" name="title_prefix" class="ui-admin-form-control" maxlength="100" placeholder="ETS2 -">
-                </div>
-                <div class="scraper-map-actions">
-                    <button type="submit" class="ui-admin-btn ui-admin-btn-primary"><i class="bi bi-plus-circle"></i> Ekle</button>
-                    <button type="button" class="ui-admin-btn ui-admin-btn-outline scraper-hidden" data-scraper-action="reset-mapping-form" id="btnCancelMapping"><i class="bi bi-x-circle"></i> İptal</button>
-                </div>
-            </form>
-    <?= adminRenderPanelClose('div') ?>
-    
-    <?= adminRenderPanelOpen(['tag' => 'div', 'title' => 'Mevcut Eşlemeler']) ?>
-            <?= adminRenderTableOpen([
-                'Site',
-                'Uzak Kategori',
-                'Yerel Kategori',
-                ['label' => 'İşlemler', 'class' => 'text-end'],
-            ], [
-                'class' => 'admin-table',
-                'wrap_class' => 'table-wrapper ui-table-wrap ui-surface',
-                'label' => 'Mevcut eşlemeler',
-            ]) ?>
-                        <?php $lastMappingGroupKey = null; $mappingGroupIndex = 0; $mappingGroupId = ''; foreach ($mappings as $m):
-                            $mappingGroup = $scraperMappingGroupInfo($m);
-                            if ($lastMappingGroupKey !== $mappingGroup['key']):
-                                $lastMappingGroupKey = $mappingGroup['key'];
-                                $mappingGroupIndex++;
-                                $mappingGroupId = 'scraper-mapping-group-' . $mappingGroupIndex;
-                        ?>
-                        <tr class="scraper-mapping-group-row scraper-game-row-<?= htmlspecialchars((string) $mappingGroup['game_tone'], ENT_QUOTES, 'UTF-8') ?> is-collapsed">
-                            <td colspan="4">
-                                <button type="button" class="scraper-mapping-group-toggle" data-scraper-action="toggle-mapping-group" data-scraper-group="<?= htmlspecialchars($mappingGroupId, ENT_QUOTES, 'UTF-8') ?>" aria-expanded="false">
-                                    <span class="scraper-mapping-group">
-                                        <i class="bi bi-chevron-right scraper-mapping-group-chevron"></i>
-                                        <span class="scraper-game-badge scraper-game-badge-<?= htmlspecialchars((string) $mappingGroup['game_tone'], ENT_QUOTES, 'UTF-8') ?>"><i class="bi <?= htmlspecialchars((string) $mappingGroup['game_icon'], ENT_QUOTES, 'UTF-8') ?>"></i> <?= htmlspecialchars((string) $mappingGroup['game_code'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="scraper-mapping-group-site"><i class="bi bi-globe2"></i> <?= htmlspecialchars($mappingGroup['site'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="scraper-mapping-group-category"><i class="bi bi-diagram-3"></i> <?= htmlspecialchars($mappingGroup['category'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="admin-badge admin-badge-secondary"><?= (int) ($scraperMappingGroupCounts[$mappingGroup['key']] ?? 0) ?> eşleme</span>
-                                    </span>
-                                </button>
-                            </td>
-                        </tr>
-                        <?php endif; ?>
-                        <tr class="scraper-mapping-item-row is-group-collapsed" data-scraper-group="<?= htmlspecialchars($mappingGroupId, ENT_QUOTES, 'UTF-8') ?>" hidden>
-                            <td><?= htmlspecialchars($m['site_name']) ?></td>
-                            <td><?= $scraperMappingRemoteHtml($m) ?></td>
-                            <td><?= $scraperMappingLocalHtml($m) ?></td>
-                            <td class="text-end">
-                                <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-primary" data-scraper-action="list-mapping-topics" data-mapping-id="<?= (int) $m['id'] ?>" data-site-id="<?= (int) $m['bot_site_id'] ?>" data-category-url="<?= htmlspecialchars((string) $m['remote_category_url'], ENT_QUOTES, 'UTF-8') ?>" data-local-cat-id="<?= (int) ($m['local_category_id'] ?? 0) ?>"><i class="bi bi-list-ul"></i> Listele</button>
-                                <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline" data-scraper-action="edit-mapping" data-mapping-id="<?= (int) $m['id'] ?>"><i class="bi bi-pencil"></i> Düzenle</button>
-                                <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-danger-outline" data-scraper-action="delete-mapping" data-mapping-id="<?= (int) $m['id'] ?>"><i class="bi bi-trash"></i></button>
-                            </td>
-                        </tr>
-                        <tr id="mapping-list-row-<?= $m['id'] ?>" class="scraper-subrow is-group-collapsed" data-scraper-group="<?= htmlspecialchars($mappingGroupId, ENT_QUOTES, 'UTF-8') ?>" hidden>
-                            <td colspan="4" class="scraper-subrow-cell">
-                                <div class="scraper-subrow-head">
-                                    <h5 class="scraper-subrow-title"><i class="bi bi-collection"></i> Bulunan Konular</h5>
-                                    <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline" data-scraper-action="hide-target" data-target-id="mapping-list-row-<?= (int) $m['id'] ?>"><i class="bi bi-x-lg"></i> Kapat</button>
-                                </div>
-                                <div id="mapping-list-loading-<?= $m['id'] ?>" class="scraper-loading"><i class="bi bi-hourglass-split"></i> Hedef sayfadaki URL'ler keşfediliyor...</div>
-                                <div id="mapping-list-content-<?= $m['id'] ?>" class="mapping-list-panel"></div>
-                            </td>
-                        </tr>
-                        <?php endforeach; ?>
-                        <?php if (empty($mappings)): ?>
-                        <?= adminRenderTableEmptyRow(4, ['icon' => 'bi-diagram-2', 'tone' => 'info', 'title' => 'Eşleme bulunamadı.', 'description' => 'Kategori eşlemeleri oluşturulduğunda burada listelenecek.']) ?>
-                        <?php endif; ?>
-            <?= adminRenderTableClose() ?>
-    <?= adminRenderPanelClose('div') ?>
-</div>
-
-<div class="scraper-tab-pane" id="tab-scrape">
-    <?= adminRenderPanelOpen(['tag' => 'div', 'title' => 'Toplu İçerik Çek']) ?>
-            <?= adminRenderTableOpen([
-                'Site',
-                'Uzak Kategori',
-                'Yerel Kategori',
-                'Sayfa Aralığı',
-                ['label' => 'İşlemler', 'class' => 'text-end'],
-            ], [
-                'class' => 'admin-table',
-                'wrap_class' => 'table-wrapper ui-table-wrap ui-surface',
-                'label' => 'Toplu içerik çekilecek eşlemeler',
-            ]) ?>
-                        <?php $lastBulkMappingGroupKey = null; $bulkMappingGroupIndex = 0; $bulkMappingGroupId = ''; foreach ($mappings as $m):
-                            $mappingGroup = $scraperMappingGroupInfo($m);
-                            if ($lastBulkMappingGroupKey !== $mappingGroup['key']):
-                                $lastBulkMappingGroupKey = $mappingGroup['key'];
-                                $bulkMappingGroupIndex++;
-                                $bulkMappingGroupId = 'scraper-bulk-mapping-group-' . $bulkMappingGroupIndex;
-                        ?>
-                        <tr class="scraper-mapping-group-row scraper-game-row-<?= htmlspecialchars((string) $mappingGroup['game_tone'], ENT_QUOTES, 'UTF-8') ?> is-collapsed">
-                            <td colspan="5">
-                                <button type="button" class="scraper-mapping-group-toggle" data-scraper-action="toggle-mapping-group" data-scraper-group="<?= htmlspecialchars($bulkMappingGroupId, ENT_QUOTES, 'UTF-8') ?>" aria-expanded="false">
-                                    <span class="scraper-mapping-group">
-                                        <i class="bi bi-chevron-right scraper-mapping-group-chevron"></i>
-                                        <span class="scraper-game-badge scraper-game-badge-<?= htmlspecialchars((string) $mappingGroup['game_tone'], ENT_QUOTES, 'UTF-8') ?>"><i class="bi <?= htmlspecialchars((string) $mappingGroup['game_icon'], ENT_QUOTES, 'UTF-8') ?>"></i> <?= htmlspecialchars((string) $mappingGroup['game_code'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="scraper-mapping-group-site"><i class="bi bi-globe2"></i> <?= htmlspecialchars($mappingGroup['site'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="scraper-mapping-group-category"><i class="bi bi-diagram-3"></i> <?= htmlspecialchars($mappingGroup['category'], ENT_QUOTES, 'UTF-8') ?></span>
-                                        <span class="admin-badge admin-badge-secondary"><?= (int) ($scraperMappingGroupCounts[$mappingGroup['key']] ?? 0) ?> eşleme</span>
-                                    </span>
-                                </button>
-                            </td>
-                        </tr>
-                        <?php endif; ?>
-                        <tr class="scraper-mapping-item-row is-group-collapsed" data-scraper-group="<?= htmlspecialchars($bulkMappingGroupId, ENT_QUOTES, 'UTF-8') ?>" hidden>
-                            <td><?= htmlspecialchars($m['site_name']) ?></td>
-                            <td><?= $scraperMappingRemoteHtml($m) ?></td>
-                            <td><?= $scraperMappingLocalHtml($m) ?></td>
-                            <td>
-                                <div class="bulk-page-range">
-                                    <label>
-                                        <span>Başlangıç</span>
-                                        <input type="number" id="bulk-page-start-<?= $m['id'] ?>" class="ui-admin-form-control bulk-page-control" value="1" min="1" max="999">
-                                    </label>
-                                    <label>
-                                        <span>Bitiş</span>
-                                        <input type="number" id="bulk-page-end-<?= $m['id'] ?>" class="ui-admin-form-control bulk-page-control" value="1" min="1" max="999">
-                                    </label>
-                                </div>
-                            </td>
-                            <td class="text-end">
-                                <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-primary" data-scraper-action="list-bulk-mapping-topics" data-mapping-id="<?= (int) $m['id'] ?>" data-site-id="<?= (int) $m['bot_site_id'] ?>" data-category-url="<?= htmlspecialchars((string) $m['remote_category_url'], ENT_QUOTES, 'UTF-8') ?>" data-local-cat-id="<?= (int) ($m['local_category_id'] ?? 0) ?>"><i class="bi bi-list-ul"></i> Listele</button>
-                            </td>
-                        </tr>
-                        <tr id="bulk-list-row-<?= $m['id'] ?>" class="scraper-subrow is-group-collapsed" data-scraper-group="<?= htmlspecialchars($bulkMappingGroupId, ENT_QUOTES, 'UTF-8') ?>" hidden>
-                            <td colspan="5" class="scraper-subrow-cell">
-                                <div class="scraper-subrow-head">
-                                    <h5 class="scraper-subrow-title"><i class="bi bi-collection"></i> Toplu Çekilecek Konular</h5>
-                                    <button type="button" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline" data-scraper-action="hide-target" data-target-id="bulk-list-row-<?= (int) $m['id'] ?>"><i class="bi bi-x-lg"></i> Kapat</button>
-                                </div>
-                                <div id="bulk-list-loading-<?= $m['id'] ?>" class="scraper-loading"><i class="bi bi-hourglass-split"></i> Hedef sayfalar taranıyor...</div>
-                                <div id="bulk-list-content-<?= $m['id'] ?>" class="mapping-list-panel"></div>
-                            </td>
-                        </tr>
-                        <?php endforeach; ?>
-                        <?php if (empty($mappings)): ?>
-                        <?= adminRenderTableEmptyRow(5, ['icon' => 'bi-diagram-2', 'tone' => 'info', 'title' => 'Eşleme bulunamadı.', 'description' => 'Toplu içerik çekmek için önce bir eşleme oluşturun.']) ?>
-                        <?php endif; ?>
-            <?= adminRenderTableClose() ?>
-    <?= adminRenderPanelClose('div') ?>
-</div>
+<?php foreach (['mappings', 'scrape'] as $mappingTab) {
+    require __DIR__ . '/partials/scraper-mappings.php';
+} ?>
 
 <div class="scraper-tab-pane" id="tab-scrape-all">
     <?= adminRenderPanelOpen(['tag' => 'div', 'title' => 'Tüm Kategorilerden İçerik Çek (Karma)', 'icon' => 'bi-collection-play']) ?>
@@ -622,7 +433,7 @@ require_once __DIR__ . '/header.php';
                     <label class="ui-admin-form-label"><i class="bi bi-globe"></i> Site Filtresi</label>
                     <select id="scrape-all-site-filter" class="ui-admin-form-select">
                         <option value="">Tüm Siteler (Aktif Eşlemeler)</option>
-                        <?php foreach ($sites as $s): ?>
+                        <?php foreach ($sites as $s): if (!isset($activeSiteIds[(int) $s['id']])) continue; ?>
                         <option value="<?= (int)$s['id'] ?>"><?= htmlspecialchars($s['name']) ?></option>
                         <?php endforeach; ?>
                     </select>
@@ -646,7 +457,7 @@ require_once __DIR__ . '/header.php';
 <div class="scraper-tab-pane" id="tab-imports">
     <?= adminRenderPanelOpen([
         'tag' => 'div',
-        'title' => 'Bot Logları & İçerik Havuzu',
+        'title' => 'Bot Kayıtları ve İçerik Havuzu',
         'icon' => 'bi-journal-text',
     ]) ?>
             <!-- Filtreleme Butonları -->
@@ -885,7 +696,7 @@ require_once __DIR__ . '/header.php';
                             <small class="text-muted">Hedef siteler botu engellemesin diye kullanılan tarayıcı kimliği.</small>
                         </div>
                         <div class="col-md-4">
-                            <label class="ui-admin-form-label">İstek Timeout (saniye)</label>
+                            <label class="ui-admin-form-label">İstek Zaman Aşımı (saniye)</label>
                             <input type="number" name="bot_request_timeout" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_request_timeout']) ?>" min="5" max="180">
                             <small class="text-muted">Sayfa yüklenme süresi limiti</small>
                         </div>
@@ -895,7 +706,7 @@ require_once __DIR__ . '/header.php';
                             <small class="text-muted">Toplu çekimde sayfa arası bekleme</small>
                         </div>
                         <div class="col-md-4">
-                            <label class="ui-admin-form-label">Retry Sayısı</label>
+                            <label class="ui-admin-form-label">Yeniden Deneme Sayısı</label>
                             <input type="number" name="bot_retry_count" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_retry_count']) ?>" min="0" max="10">
                             <small class="text-muted">Hata durumunda tekrar deneme</small>
                         </div>
@@ -905,7 +716,7 @@ require_once __DIR__ . '/header.php';
                             <small class="text-muted">Kategori listesinde kapak yoksa açılacak detay sayısı</small>
                         </div>
                         <div class="col-md-6">
-                            <label class="ui-admin-form-label">Retry Bekleme (ms)</label>
+                            <label class="ui-admin-form-label">Yeniden Deneme Aralığı (ms)</label>
                             <input type="number" name="bot_retry_delay" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_retry_delay']) ?>" min="0" max="30000">
                             <small class="text-muted">Tekrar denemeler arası bekleme</small>
                         </div>
@@ -949,9 +760,9 @@ require_once __DIR__ . '/header.php';
                     ]) ?>
                     <div class="row g-3">
                         <div class="col-md-12">
-                            <label class="ui-admin-form-label">Özel HTTP Headerlar</label>
-                            <textarea name="bot_custom_headers" class="ui-admin-form-control" rows="3" placeholder="Header: Değer&#10;Authorization: Bearer token&#10;X-Custom-Header: value"><?= htmlspecialchars($botSettings['bot_custom_headers']) ?></textarea>
-                            <small class="text-muted">Her satıra bir header yazın (Header: Değer formatında)</small>
+                            <label class="ui-admin-form-label">Özel HTTP Başlıkları</label>
+                            <textarea name="bot_custom_headers" class="ui-admin-form-control" rows="3" placeholder="Başlık: Değer&#10;Authorization: Bearer token&#10;X-Custom-Header: value"><?= htmlspecialchars($botSettings['bot_custom_headers']) ?></textarea>
+                            <small class="text-muted">Her satıra bir HTTP başlığı ve değerini yazın.</small>
                         </div>
                     <?= adminRenderSettingsCardClose() ?>
                     </div>
@@ -962,11 +773,11 @@ require_once __DIR__ . '/header.php';
                     </h6>
                     <div class="row g-3 scraper-settings-row">
                         <div class="col-md-4">
-                            <label class="ui-admin-form-label">Varsayılan Max Resim Sayısı</label>
+                            <label class="ui-admin-form-label">Varsayılan Görsel Sınırı</label>
                             <input type="number" name="bot_default_max_images" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_default_max_images']) ?>">
                         </div>
                         <div class="col-md-4">
-                            <label class="ui-admin-form-label">Resim Kayıt Klasörü</label>
+                            <label class="ui-admin-form-label">Görsel Kayıt Klasörü</label>
                             <input type="text" name="bot_image_save_path" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_image_save_path']) ?>">
                         </div>
                         <div class="col-md-4">
@@ -1021,19 +832,13 @@ require_once __DIR__ . '/header.php';
                         <div class="col-md-4">
                             <label class="ui-admin-switch">
                                 <input type="checkbox" name="bot_append_source_link" value="1" <?= $botSettingEnabled('bot_append_source_link', '0') ? 'checked' : '' ?>>
-                                <span class="ui-admin-switch-label">Kaynak link ekle</span>
-                            </label>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="ui-admin-switch">
-                                <input type="checkbox" name="bot_skip_duplicate_urls" value="1" <?= $botSettingEnabled('bot_skip_duplicate_urls', '1') ? 'checked' : '' ?>>
-                                <span class="ui-admin-switch-label">Aynı URL'yi atla</span>
+                                <span class="ui-admin-switch-label">Kaynak bağlantısını ekle</span>
                             </label>
                         </div>
                         <div class="col-md-4">
                             <label class="ui-admin-switch">
                                 <input type="checkbox" name="bot_extract_download_links" value="1" <?= $botSettingEnabled('bot_extract_download_links', '1') ? 'checked' : '' ?>>
-                                <span class="ui-admin-switch-label">İndirme linklerini çek</span>
+                                <span class="ui-admin-switch-label">İndirme bağlantılarını al</span>
                             </label>
                         </div>
                     </div>
@@ -1103,8 +908,8 @@ require_once __DIR__ . '/header.php';
                     <div class="col-md-4">
                         <label class="ui-admin-form-label">Yayın Tarihi</label>
                         <select name="bot_publish_date_mode" class="ui-admin-form-select">
-                            <option value="now" <?= $botSettings['bot_publish_date_mode'] === 'now' ? 'selected' : '' ?>>imdi</option>
-                            <option value="source" <?= $botSettings['bot_publish_date_mode'] === 'source' ? 'selected' : '' ?>>Kaynak tarihi</option>
+                            <option value="now" <?= $botSettings['bot_publish_date_mode'] === 'now' ? 'selected' : '' ?>>Şimdi</option>
+                            <option value="source" <?= $botSettings['bot_publish_date_mode'] === 'source' ? 'selected' : '' ?>>Varsa kaynak tarihi</option>
                             <option value="empty" <?= $botSettings['bot_publish_date_mode'] === 'empty' ? 'selected' : '' ?>>Boş bırak</option>
                         </select>
                     </div>
@@ -1127,15 +932,15 @@ require_once __DIR__ . '/header.php';
                     <div class="col-md-4">
                         <label class="ui-admin-switch">
                             <input type="checkbox" name="bot_use_hotlink_images" value="1" <?= $botSettingEnabled('bot_use_hotlink_images', '0') ? 'checked' : '' ?>>
-                            <span class="ui-admin-switch-label">Hotlink görsel kullan</span>
+                            <span class="ui-admin-switch-label">Kaynak adresinden görsel göster</span>
                         </label>
                     </div>
                     <div class="col-md-6">
                         <label class="ui-admin-form-label">Dosya Adı Formatı</label>
                         <select name="bot_image_filename_mode" class="ui-admin-form-select">
-                            <option value="slug" <?= $botSettings['bot_image_filename_mode'] === 'slug' ? 'selected' : '' ?>>Başlık slug</option>
-                            <option value="hash" <?= $botSettings['bot_image_filename_mode'] === 'hash' ? 'selected' : '' ?>>Hash</option>
-                            <option value="original" <?= $botSettings['bot_image_filename_mode'] === 'original' ? 'selected' : '' ?>>Orijinal</option>
+                            <option value="slug" <?= $botSettings['bot_image_filename_mode'] === 'slug' ? 'selected' : '' ?>>İçerik başlığı</option>
+                            <option value="hash" <?= $botSettings['bot_image_filename_mode'] === 'hash' ? 'selected' : '' ?>>Dosya özeti (SHA-256)</option>
+                            <option value="original" <?= $botSettings['bot_image_filename_mode'] === 'original' ? 'selected' : '' ?>>Kaynak dosya adı</option>
                         </select>
                     </div>
                     <div class="col-md-6">
@@ -1153,7 +958,7 @@ require_once __DIR__ . '/header.php';
                     <div class="col-md-12">
                         <label class="ui-admin-switch">
                             <input type="checkbox" name="bot_translate_enabled" value="1" <?= $botSettingEnabled('bot_translate_enabled', '0') ? 'checked' : '' ?>>
-                            <span class="ui-admin-switch-label">DeepL API Çevirisini Aktifleştir</span>
+                            <span class="ui-admin-switch-label">DeepL Çevirisini Etkinleştir</span>
                         </label>
                     </div>
                     <div class="col-md-12">
@@ -1183,7 +988,7 @@ require_once __DIR__ . '/header.php';
                     <div class="col-md-3">
                         <label class="ui-admin-switch">
                             <input type="checkbox" name="bot_translate_download_names" value="1" <?= $botSettingEnabled('bot_translate_download_names', '0') ? 'checked' : '' ?>>
-                            <span class="ui-admin-switch-label">Link adlarını çevir</span>
+                            <span class="ui-admin-switch-label">Bağlantı adlarını çevir</span>
                         </label>
                     </div>
                     <div class="col-12">
@@ -1202,30 +1007,18 @@ require_once __DIR__ . '/header.php';
                 </div>
                 <div class="settings-subtab-pane" id="settings-tab-bulk">
                 <div class="row g-4">
-                    <div class="col-md-3">
-                        <label class="ui-admin-form-label">Eş Zamanlı İşlem</label>
-                        <input type="number" name="bot_bulk_concurrency" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_bulk_concurrency']) ?>" min="1" max="10">
-                    </div>
-                    <div class="col-md-3">
-                        <label class="ui-admin-form-label">Sayfa Başı Max Konu</label>
+                    <div class="col-md-4">
+                        <label class="ui-admin-form-label">Sayfa Başına Konu Sınırı</label>
                         <input type="number" name="bot_bulk_max_topics_per_page" class="ui-admin-form-control" value="<?= htmlspecialchars($botSettings['bot_bulk_max_topics_per_page']) ?>" min="0">
                         <small class="text-muted">0 sınırsız anlamına gelir.</small>
                     </div>
-                    <div class="col-md-3">
-                        <label class="ui-admin-form-label">Log Seviyesi</label>
-                        <select name="bot_log_level" class="ui-admin-form-select">
-                            <option value="minimal" <?= $botSettings['bot_log_level'] === 'minimal' ? 'selected' : '' ?>>Minimal</option>
-                            <option value="normal" <?= $botSettings['bot_log_level'] === 'normal' ? 'selected' : '' ?>>Normal</option>
-                            <option value="debug" <?= $botSettings['bot_log_level'] === 'debug' ? 'selected' : '' ?>>Debug</option>
-                        </select>
-                    </div>
-                    <div class="col-md-3">
+                    <div class="col-md-4">
                         <label class="ui-admin-switch">
                             <input type="checkbox" name="bot_bulk_continue_on_error" value="1" <?= $botSettingEnabled('bot_bulk_continue_on_error', '1') ? 'checked' : '' ?>>
-                            <span class="ui-admin-switch-label">Hata olunca devam et</span>
+                            <span class="ui-admin-switch-label">Hata durumunda devam et</span>
                         </label>
                     </div>
-                    <div class="col-md-3">
+                    <div class="col-md-4">
                         <label class="ui-admin-switch">
                             <input type="checkbox" name="bot_bulk_default_selected" value="1" <?= $botSettingEnabled('bot_bulk_default_selected', '1') ? 'checked' : '' ?>>
                             <span class="ui-admin-switch-label">Toplu listede varsayılan seçili gelsin</span>
@@ -1240,7 +1033,7 @@ require_once __DIR__ . '/header.php';
     <?= adminRenderPanelClose('div') ?>
 </div>
 
-<div id="previewModal" class="ui-admin-modal-overlay scraper-preview-modal" role="dialog" aria-modal="true" aria-label="Icerik inceleme ve duzenleme" hidden aria-hidden="true">
+<div id="previewModal" class="ui-admin-modal-overlay scraper-preview-modal" role="dialog" aria-modal="true" aria-label="İçerik inceleme ve düzenleme" hidden aria-hidden="true">
     <div class="ui-admin-modal-shell ui-modal-shell scraper-preview-dialog ui-panel">
         <!--  Premium Header  -->
         <div class="crm-header ui-modal__head ui-panel__head">
@@ -1256,11 +1049,27 @@ require_once __DIR__ . '/header.php';
         
         <!--  Scrollable Body  -->
         <div class="crm-body ui-modal__body ui-panel__body">
+            <div id="previewDuplicateWarning" class="ui-admin-alert ui-admin-alert-info" hidden></div>
             
             <!-- § Title -->
             <div class="crm-section">
                 <div class="crm-section-label"><i class="bi bi-type-h1"></i> Başlık</div>
                 <input type="text" id="prevTitleEdit" class="crm-title-input" placeholder="İçerik başlığını girin...">
+            </div>
+            <div class="crm-section scraper-preview-grid">
+                <div>
+                    <label class="ui-admin-form-label" for="prevCategoryEdit">Hedef kategori</label>
+                    <select id="prevCategoryEdit" class="ui-admin-form-select">
+                        <?= $categoryOptionsHtml('Hedef kategori seç', includeGroups: true) ?>
+                    </select>
+                </div>
+                <div>
+                    <label class="ui-admin-form-label" for="prevPublishStatus">Yayın durumu</label>
+                    <select id="prevPublishStatus" class="ui-admin-form-select">
+                        <option value="draft">Taslak</option>
+                        <option value="published">Yayında</option>
+                    </select>
+                </div>
             </div>
             
             <div class="crm-section">
@@ -1304,9 +1113,9 @@ require_once __DIR__ . '/header.php';
             
             <!-- § Download Links -->
             <div class="crm-section">
-                <div class="crm-section-label"><i class="bi bi-download"></i> İndirme Linkleri</div>
+                <div class="crm-section-label"><i class="bi bi-download"></i> İndirme Bağlantıları</div>
                 <div id="prevDownloadsContainer"></div>
-                <button type="button" class="crm-dl-add" data-scraper-action="add-prev-download"><i class="bi bi-plus-circle"></i> Yeni Link Ekle</button>
+                <button type="button" class="crm-dl-add" data-scraper-action="add-prev-download"><i class="bi bi-plus-circle"></i> Yeni Bağlantı Ekle</button>
             </div>
             
             <!-- § Source -->
@@ -1322,8 +1131,9 @@ require_once __DIR__ . '/header.php';
         
         <!--  Premium Footer  -->
         <div class="crm-footer scraper-preview-footer ui-modal__foot ui-panel__foot">
+            <p id="previewTransferStatus" class="scraper-preview-transfer-status" role="status" aria-atomic="true" hidden></p>
             <a href="#" id="btnGoToTopic" target="_blank" class="scraper-topic-link">
-                <i class="bi bi-box-arrow-up-right"></i> İçerik Aktarıldı konuya gitmek için tıklayın
+                <i class="bi bi-box-arrow-up-right"></i> Konuya git
             </a>
             <input type="hidden" id="publish_import_id">
             <button type="button" class="crm-publish-btn" data-scraper-action="publish-import">
@@ -1358,7 +1168,7 @@ require_once __DIR__ . '/header.php';
             'game_tone' => $game['tone'],
             'game_icon' => $game['icon'],
         ];
-    }, $mappings),
+    }, $activeMappings),
 ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?: '{}' ?></script>
 <script src="<?= asset_url('admin/assets/scraper-page.js', $baseUri) ?>" defer></script>
 <script src="<?= asset_url('admin/assets/scraper.js', $baseUri) ?>" defer></script>

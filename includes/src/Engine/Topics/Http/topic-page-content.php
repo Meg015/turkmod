@@ -575,23 +575,9 @@ $isFavorited = $isLoggedIn
 
 $currentUserId = (int) ($_SESSION["_auth_user_id"] ?? 0);
 
-$isAdminUser = function_exists("userIsAdmin") && userIsAdmin($pdo, $currentUserId);
-
 $canManageTopic = $isLoggedIn
-
-    && (
-
-        $isAdminUser
-
-        || (
-
-            function_exists("userHasPermission")
-
-            && userHasPermission($pdo, $currentUserId, "topics.edit")
-
-        )
-
-    );
+    && userIsAdmin($pdo, $currentUserId)
+    && userHasPermission($pdo, $currentUserId, 'topics.edit');
 
 $isTopicOwner = $isLoggedIn
 
@@ -624,6 +610,11 @@ $topicDetailShowRelated = ($settings['show_related_topics'] ?? '1') === '1';
 $bodyClass = trim((string) ($bodyClass ?? '') . ' topic-detail-page');
 
 $pageCssFiles = ["assets/css/topic-report-modal.css"];
+
+$publicHeaderVars = [
+    'canEditTopic' => $canEditTopic,
+    'topicEditUrl' => $topicEditUrl,
+];
 
 require_once $projectRoot . "/includes/public-header.php";
 
@@ -721,40 +712,6 @@ $isFavorited = $isLoggedIn
     )
 
     : false;
-
-$currentUserId = (int) ($_SESSION["_auth_user_id"] ?? 0);
-
-$isAdminUser = function_exists("userIsAdmin") && userIsAdmin($pdo, $currentUserId);
-
-$canManageTopic = $isLoggedIn
-
-    && (
-
-        $isAdminUser
-
-        || (
-
-            function_exists("userHasPermission")
-
-            && userHasPermission($pdo, $currentUserId, "topics.edit")
-
-        )
-
-    );
-
-$isTopicOwner = $isLoggedIn
-
-    && $currentUserId > 0
-
-    && (int) ($topic["author_id"] ?? 0) === $currentUserId;
-
-$canEditTopic = $canManageTopic || $isTopicOwner;
-
-$topicEditUrl = $canManageTopic
-
-    ? $baseUri . "/admin/edit.php?id=" . (int) ($topic["id"] ?? 0)
-    : routePublicStaticUrl('edit_topic') . '?id=' . (int) ($topic['id'] ?? 0);
-
 
 // Yorumları DB'den çek
 

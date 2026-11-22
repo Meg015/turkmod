@@ -143,6 +143,60 @@
         var threadVersion = 0;
         var inboxVersion = 0;
         var sendingMessage = false;
+        var userSearchVersion = 0;
+        var lastRenderedStreamMarkup = null;
+        var conversationWasShown = false;
+        var peerTypingTimer = null;
+
+        function isConversationVisible() {
+            return activeThreadId > 0 && !document.hidden && !(window.matchMedia('(max-width: 760px)').matches && root.getAttribute('data-messages-view') === 'inbox');
+        }
+
+        var workspace = root.querySelector('.messages-workspace');
+        function fitWorkspace() {
+            if (!workspace) return;
+            var viewport = window.visualViewport;
+            var bottom = viewport ? viewport.height + viewport.offsetTop : window.innerHeight;
+            var available = Math.max(280, Math.floor(bottom - workspace.getBoundingClientRect().top - 16));
+            workspace.style.setProperty('--messages-available-height', available + 'px');
+            if (stream && isConversationVisible() && !conversationWasShown) {
+                stream.scrollTop = stream.scrollHeight;
+                conversationWasShown = true;
+            }
+        }
+        window.requestAnimationFrame(fitWorkspace);
+        window.addEventListener('resize', debounce(fitWorkspace, 80));
+        if (window.visualViewport) window.visualViewport.addEventListener('resize', debounce(fitWorkspace, 80));
+        if (document.fonts) document.fonts.ready.then(fitWorkspace);
+
+        function setMobileView(view) {
+            var firstReveal = view === 'chat' && !conversationWasShown;
+            root.setAttribute('data-messages-view', view);
+            fitWorkspace();
+            if (view === 'chat') pollThread(firstReveal);
+            else sendStopTyping();
+            pollInbox();
+        }
+        var requestedConversation = new URLSearchParams(window.location.search);
+        if (activeThreadId > 0 && (requestedConversation.has('thread') || requestedConversation.has('with'))) {
+            root.setAttribute('data-messages-view', 'chat');
+        }
+        var backButton = root.querySelector('[data-messages-back]');
+        if (backButton) backButton.addEventListener('click', function () {
+            setMobileView('inbox');
+            var selected = root.querySelector('.messages-thread-item.is-active');
+            if (selected) selected.focus({ preventScroll: true });
+        });
+        root.addEventListener('click', function (event) {
+            var link = event.target.closest('.messages-thread-item');
+            if (!link || !window.matchMedia('(max-width: 760px)').matches || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            var row = link.closest('[data-thread-id]');
+            if (!row || Number(row.getAttribute('data-thread-id')) !== activeThreadId) return;
+            event.preventDefault();
+            setMobileView('chat');
+            var heading = root.querySelector('.messages-panel-head');
+            if (heading) heading.focus({ preventScroll: true });
+        });
 
         if (stream) {
             stream.scrollTop = stream.scrollHeight;
@@ -166,6 +220,7 @@
         }
 
         function setSelectedUser(user) {
+            userSearchVersion++;
             var userId = Number(user && user.id ? user.id : 0);
             targetInput.value = userId > 0 ? String(userId) : "";
             searchInput.value = user && user.name ? String(user.name) : "";
@@ -178,7 +233,7 @@
             if (!Array.isArray(users) || users.length === 0) {
                 var empty = document.createElement("div");
                 empty.className = "messages-search-empty";
-                empty.textContent = "Sonuc bulunamadi.";
+                empty.textContent = "Kullanıcı bulunamadı.";
                 results.appendChild(empty);
                 results.hidden = false;
                 return;
@@ -190,7 +245,8 @@
             results.hidden = false;
         }
 
-        function fetchUsers(query) {
+        function fetchUsers(query, version) {
+            if (version !== userSearchVersion) return;
             var value = String(query || "").trim();
             if (value.length < 2) {
                 clearResults();
@@ -206,18 +262,21 @@
                 headers: { "X-Requested-With": "XMLHttpRequest" }
             })
             .then(function (data) {
+                if (version !== userSearchVersion) return;
                 var users = Array.isArray(data.users) ? data.users : [];
                 renderResults(users);
             })
-            .catch(function () { clearResults(); });
+            .catch(function () { if (version === userSearchVersion) clearResults(); });
         }
 
         if (searchInput && results && targetInput) {
             var searchUsers = debounce(fetchUsers, 180);
             searchInput.addEventListener("input", function () {
+                userSearchVersion++;
                 targetInput.value = "";
                 clearSearchInvalid();
-                searchUsers(searchInput.value);
+                clearResults();
+                searchUsers(searchInput.value, userSearchVersion);
             });
 
             searchInput.addEventListener("focus", function () {
@@ -245,58 +304,60 @@
             }
         }
 
-       var newChatBtn = root.querySelector("[data-messages-new-chat-toggle]");
-       if (newChatBtn && chatModal) {
-            var lastChatTrigger = null;
+        var newChatBtn = root.querySelector("[data-messages-new-chat-toggle]");
+        if (newChatBtn && chatModal) {
             var resetChatModal = function () {
+                userSearchVersion++;
+                clearSearchInvalid();
                 if (targetInput) targetInput.value = "";
                 if (searchInput) searchInput.value = "";
                 var bodyText = startForm ? startForm.querySelector("textarea") : null;
                 if (bodyText) bodyText.value = "";
                 clearResults();
+                chatModal.querySelector('[data-messages-retry-error]')?.remove();
             };
 
-            var closeChatModal = function () {
-                window.TMUI.closeDialog(chatModal);
-                resetChatModal();
-            };
-
-            newChatBtn.addEventListener("click", function () {
-                lastChatTrigger = document.activeElement;
+            var openChatModal = function () {
                 window.TMUI.openDialog(chatModal, {
                     bodyClass: 'ui-modal-open',
-                    returnFocus: lastChatTrigger || newChatBtn,
+                    returnFocus: newChatBtn.getClientRects().length ? newChatBtn : backButton || newChatBtn,
                     initialFocus: '[data-messages-user-search]',
-                    onClose: function () {
-                        resetChatModal();
-                    }
+                    onClose: resetChatModal
                 });
-            });
+                // The shared dialog focuses its first control; this flow starts at recipient search.
+                window.setTimeout(function () {
+                    if (searchInput && !chatModal.hidden) searchInput.focus({ preventScroll: true });
+                }, 0);
+            };
 
-            var closeButtons = chatModal.querySelectorAll("[data-messages-modal-close]");
-            closeButtons.forEach(function (btn) {
-                btn.addEventListener("click", closeChatModal);
-            });
+            newChatBtn.addEventListener("click", openChatModal);
+            if (chatModal.hasAttribute('data-messages-retry')) {
+                chatModal.removeAttribute('data-messages-retry');
+                openChatModal();
+            }
         }
 
         var sidebarSearch = root.querySelector("[data-messages-sidebar-search-input]");
-        if (sidebarSearch) {
-            sidebarSearch.addEventListener("input", function () {
-                var q = String(sidebarSearch.value || "").toLowerCase().trim();
+        function filterThreads() {
+                var q = String(sidebarSearch ? sidebarSearch.value : "").toLocaleLowerCase('tr-TR').trim();
                 var threadItems = root.querySelectorAll('[data-thread-item]');
+                var visibleCount = 0;
                 for (var i = 0; i < threadItems.length; i++) {
                     var item = threadItems[i];
                     var strongEl = item.querySelector("strong");
                     var previewEl = item.querySelector(".messages-thread-preview");
-                    var username = strongEl ? (strongEl.textContent || "").toLowerCase() : "";
-                    var preview = previewEl ? (previewEl.textContent || "").toLowerCase() : "";
-                    if (username.indexOf(q) > -1 || preview.indexOf(q) > -1) {
-                        item.style.display = "";
-                    } else {
-                        item.style.display = "none";
-                    }
+                    var username = strongEl ? (strongEl.textContent || "").toLocaleLowerCase('tr-TR') : "";
+                    var preview = previewEl ? (previewEl.textContent || "").toLocaleLowerCase('tr-TR') : "";
+                    item.hidden = username.indexOf(q) < 0 && preview.indexOf(q) < 0;
+                    if (!item.hidden) visibleCount++;
                 }
-            });
+                var noResults = root.querySelector('[data-messages-no-results]');
+                if (noResults) noResults.hidden = !q || visibleCount > 0;
+                var emptyState = root.querySelector('.messages-empty-state');
+                if (emptyState) emptyState.hidden = !!q;
+        }
+        if (sidebarSearch) {
+            sidebarSearch.addEventListener("input", filterThreads);
         }
 
         function confirmThreadDelete(peerName) {
@@ -369,6 +430,7 @@
             var row = root.querySelector('[data-thread-id="' + normalizedThreadId + '"]');
             if (row) row.remove();
             updateThreadSummary(unreadCount);
+            filterThreads();
             setTopbarMessageBadge(unreadCount, true);
             refreshTopbarMessages();
             if (!Number.isFinite(Number(unreadCount))) refreshPageUnreadCount();
@@ -415,6 +477,8 @@
                 }
                 row.classList.toggle('is-active', id === activeThreadId);
                 row.querySelector('a').classList.toggle('is-active', id === activeThreadId);
+                if (id === activeThreadId) row.querySelector('a').setAttribute('aria-current', 'true');
+                else row.querySelector('a').removeAttribute('aria-current');
                 if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
                 var preview = row.querySelector('.messages-thread-preview');
                 var time = row.querySelector('time');
@@ -434,7 +498,7 @@
                     readState.classList.toggle('is-read', !!thread.last_message_read);
                     readState.textContent = thread.last_message_read ? 'Okundu' : 'Gönderildi';
                 } else if (readState) readState.remove();
-                var count = id === activeThreadId ? 0 : Number(thread.unread_count || 0);
+                var count = id === activeThreadId && isConversationVisible() ? 0 : Number(thread.unread_count || 0);
                 var badge = row.querySelector('.messages-thread-unread');
                 if (count > 0 && !badge) {
                     badge = document.createElement('span');
@@ -448,7 +512,7 @@
             });
             updateThreadSummary(unreadCount);
             setTopbarMessageBadge(unreadCount, true);
-            if (sidebarSearch && sidebarSearch.value) sidebarSearch.dispatchEvent(new Event('input'));
+            filterThreads();
         }
 
         var inboxPolling = false;
@@ -461,7 +525,7 @@
             var url = new URL(apiUrl, window.location.origin);
             url.searchParams.set('action', 'list');
             url.searchParams.set('limit', '80');
-            url.searchParams.set('active_thread_id', String(activeThreadId));
+            url.searchParams.set('active_thread_id', String(isConversationVisible() ? activeThreadId : 0));
             var controller = new AbortController();
             var timeout = window.setTimeout(function() { controller.abort(); }, 10000);
             return fetchJson(url.toString(), { cache: 'no-store', notifyError: false, signal: controller.signal })
@@ -574,8 +638,14 @@
         // ==========================================
         // Composer & AJAX Send
         // ==========================================
+        var sendButton = sendForm ? sendForm.querySelector('button[type="submit"]') : null;
+        function syncComposerState() {
+            if (sendButton) sendButton.disabled = sendingMessage || !composerTextarea || !composerTextarea.value.trim();
+        }
+        syncComposerState();
         if (composerTextarea) {
             composerTextarea.addEventListener("input", function () {
+                syncComposerState();
                 this.style.height = "auto";
                 var newHeight = this.scrollHeight;
                 if (newHeight > 120) {
@@ -588,7 +658,7 @@
             });
 
             composerTextarea.addEventListener("keydown", function (e) {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
                     e.preventDefault();
                     var form = this.closest("form");
                     if (form) {
@@ -720,7 +790,10 @@
         function renderStream() {
             if (!stream || !activeThreadData) return;
             if (threadMessages.length === 0) {
-                stream.innerHTML = '<div class="messages-stream-empty"><i class="bi bi-envelope-open" aria-hidden="true"></i><p>Bu sohbette henuz mesaj yok. Ilk mesaji gonderebilirsiniz.</p></div>';
+                var emptyMarkup = '<div class="messages-stream-empty"><i class="bi bi-envelope-open" aria-hidden="true"></i><p>Henüz mesaj yok. Bir merhaba ile başlayabilirsin.</p></div>';
+                if (lastRenderedStreamMarkup !== emptyMarkup) stream.innerHTML = emptyMarkup;
+                lastRenderedStreamMarkup = emptyMarkup;
+                updateTypingIndicator();
                 return;
             }
 
@@ -734,11 +807,11 @@
                 var senderId = msg.sender_user_id;
                 var nextSenderId = (i + 1 < threadMessages.length) ? threadMessages[i+1].sender_user_id : null;
 
-                var isGroupStart = (prevSenderId === null || prevSenderId !== senderId);
-                var isGroupEnd = (nextSenderId === null || nextSenderId !== senderId);
-
                 var msgDateRaw = msg.created_at || "";
-                var msgDate = msgDateRaw.split(" ")[0];
+                var msgDate = msgDateRaw.split(/[T ]/)[0];
+                var nextDate = i + 1 < threadMessages.length ? String(threadMessages[i + 1].created_at || '').split(/[T ]/)[0] : null;
+                var isGroupStart = prevSenderId === null || prevSenderId !== senderId || prevDate !== msgDate;
+                var isGroupEnd = nextSenderId === null || nextSenderId !== senderId || nextDate !== msgDate;
 
                 if (msgDate !== prevDate && msgDate !== "1970-01-01") {
                     var label = formatDateOnlyLabel(msgDate);
@@ -781,7 +854,7 @@
                     html += '<time datetime="' + escapeHtml(msg.created_at) + '">' + escapeHtml(msg.created_at_label) + '</time>';
                     if (isMine) {
                         var titleAttr = (msg.is_read_by_recipient && msg.read_at_label) ? ' title="Görüldü: ' + escapeHtml(msg.read_at_label) + '"' : '';
-                        html += '<span class="msg-read-state' + (msg.is_read_by_recipient ? ' is-read' : '') + '"' + titleAttr + '>';
+                        html += '<span class="msg-read-state' + (msg.is_read_by_recipient ? ' is-read' : '') + '" role="img" aria-label="' + (msg.is_read_by_recipient ? 'Okundu' : 'Gönderildi') + '"' + titleAttr + '>';
                         if (msg.is_read_by_recipient) {
                             html += '<i class="bi bi-check-all" aria-hidden="true"></i>';
                         } else {
@@ -799,7 +872,7 @@
                     var isOld = (today.getTime() - msgTime) > 15 * 60 * 1000;
                     if (!isOld || isNaN(msgTime)) {
                         html += '<div class="msg-options dropdown">';
-                        html += '<button class="msg-options-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false"><i class="bi bi-three-dots-vertical"></i></button>';
+                        html += '<button class="msg-options-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mesaj seçenekleri"><i class="bi bi-three-dots" aria-hidden="true"></i></button>';
                         html += '<ul class="dropdown-menu dropdown-menu-end">';
                         html += '<li><button class="dropdown-item" type="button" data-msg-action="edit"><i class="bi bi-pencil"></i> Düzenle</button></li>';
                         html += '<li><button class="dropdown-item text-danger" type="button" data-msg-action="delete"><i class="bi bi-trash"></i> Sil</button></li>';
@@ -811,8 +884,23 @@
                 prevSenderId = senderId;
             });
 
-            if (activeThreadData.is_typing_now) {
-                html += '<article class="msg is-theirs msg-group-last msg-typing-wrapper" id="typingIndicator">';
+            // Keep selections, focused actions and Bootstrap dropdown state during unchanged polls.
+            if (lastRenderedStreamMarkup !== html) {
+                stream.innerHTML = html;
+                lastRenderedStreamMarkup = html;
+            }
+            updateTypingIndicator();
+        }
+
+        function updateTypingIndicator() {
+            if (!stream || !activeThreadData) return;
+            var indicator = stream.querySelector('.msg-typing-wrapper');
+            var isTyping = Boolean(activeThreadData.is_typing_now);
+            if (isTyping === Boolean(indicator)) return;
+
+            var wasAtBottom = stream.scrollHeight - stream.scrollTop - stream.clientHeight < 50;
+            if (isTyping) {
+                var html = '<article class="msg is-theirs msg-group-last msg-typing-wrapper" role="status">';
                 html += '<div class="msg-avatar">';
                 if (activeThreadData.with_user_avatar) {
                     html += '<img src="' + escapeHtml(activeThreadData.with_user_avatar) + '" alt="' + escapeHtml(activeThreadData.with_user_name) + '" width="32" height="32" loading="lazy" data-ui-avatar-img>';
@@ -821,13 +909,15 @@
                 html += '<div class="msg-content">';
                 html += '<div class="msg-typing-indicator">';
                 html += '<span><strong>' + escapeHtml(activeThreadData.with_user_name) + '</strong> yazıyor</span>';
-                html += '<div class="typing-dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>';
+                html += '<div class="typing-dots" aria-hidden="true"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>';
                 html += '</div>';
                 html += '</div>';
                 html += '</article>';
+                stream.insertAdjacentHTML('beforeend', html);
+            } else {
+                indicator.remove();
             }
-
-            stream.innerHTML = html;
+            if (wasAtBottom) stream.scrollTop = stream.scrollHeight;
         }
 
         // ==========================================
@@ -837,7 +927,6 @@
             stream.addEventListener('scroll', function() {
                 if (stream.scrollTop === 0 && !historyLoading && !historyExhausted && threadMessages.length > 0) {
                     historyLoading = true;
-                    var oldScrollHeight = stream.scrollHeight;
                     var beforeId = threadMessages[0].id;
 
                     var url = new URL(apiUrl, window.location.origin);
@@ -853,9 +942,12 @@
                             if (data.messages.length === 0) {
                                 historyExhausted = true;
                             } else {
+                                // Preserve where the reader is when the response arrives.
+                                var previousHeight = stream.scrollHeight;
+                                var previousTop = stream.scrollTop;
                                 mergeMessages(data.messages);
                                 renderStream();
-                                stream.scrollTop = stream.scrollHeight - oldScrollHeight;
+                                stream.scrollTop = previousTop + stream.scrollHeight - previousHeight;
                             }
                         }
                     })
@@ -913,13 +1005,7 @@
                             if (threadInput) threadInput.value = String(activeThreadId);
                         }
 
-                        // Mesaj gönderilince "yazıyor..." göstergesini hemen temizle
                         sendStopTyping();
-                        if (activeThreadData) {
-                            activeThreadData.is_typing_now = false;
-                        }
-                        clearTimeout(window.typingTimer);
-                        lastTypingSent = 0;
 
                         // Anında görünmesi için anlık mesaj nesnesi ekle (Optimistic Rendering)
                         var sentMsgId = Number(data.message_id || Date.now());
@@ -976,6 +1062,7 @@
                             delete btn.dataset.originalHtml;
                         }
                     }
+                    syncComposerState();
                 });
             });
         }
@@ -1007,7 +1094,7 @@
         var pollPendingForceScroll = false;
 
         function pollThread(forceScroll) {
-            if (activeThreadId <= 0) return Promise.resolve();
+            if (!isConversationVisible()) return Promise.resolve();
             if (isPolling) {
                 pollPending = true;
                 if (forceScroll) pollPendingForceScroll = true;
@@ -1042,13 +1129,7 @@
 
                     activeThreadData = data.thread;
                     updateThreadPresence(data.thread);
-                    var prevCount = threadMessages.length;
                     mergeMessages(data.messages);
-                    // Yeni mesaj geldiyse "yazıyor..." göstergesini temizle
-                    if (threadMessages.length > prevCount) {
-                        activeThreadData.is_typing_now = false;
-                        clearTimeout(window.typingTimer);
-                    }
                     renderStream();
 
                     if (stream && (wasAtBottom || forceScroll)) {
@@ -1106,24 +1187,29 @@
                 return;
             }
 
+            if (data.type === 'new_message' && !isConversationVisible()) {
+                pollInbox();
+                return;
+            }
+
             if (Number(data.thread_id || 0) === activeThreadId) {
                 if (data.type === "typing") {
                     if (Number(data.user_id || 0) !== currentUserId && activeThreadData) {
                         activeThreadData.is_typing_now = true;
-                        renderStream();
-                        clearTimeout(window.typingTimer);
-                        window.typingTimer = setTimeout(function () {
+                        updateTypingIndicator();
+                        clearTimeout(peerTypingTimer);
+                        peerTypingTimer = setTimeout(function () {
                             if (activeThreadData) {
                                 activeThreadData.is_typing_now = false;
-                                renderStream();
+                                updateTypingIndicator();
                             }
                         }, 4000);
                     }
                 } else if (data.type === "stop_typing") {
                     if (Number(data.user_id || 0) !== currentUserId && activeThreadData) {
                         activeThreadData.is_typing_now = false;
-                        clearTimeout(window.typingTimer);
-                        renderStream();
+                        clearTimeout(peerTypingTimer);
+                        updateTypingIndicator();
                     }
                 } else if (data.type === 'edit_message' || data.type === 'delete_message') {
                     if (data.type === 'delete_message') applyMessageChange({id: data.message_id, body: 'Bu mesaj silindi', is_deleted: true});

@@ -25,7 +25,7 @@ const scraperBaseUri = resolveScraperBaseUri(scraperConfig);
 const API = scraperBaseUri + '/api/scraper.php';
 
 function normalizeApiError(error) {
-    const message = error && error.message ? error.message : 'Islem tamamlanamadi.';
+    const message = error && error.message ? error.message : 'İşlem tamamlanamadı.';
     return {
         success: false,
         ok: false,
@@ -260,7 +260,7 @@ function scraperCreateImagePlaceholder(options = {}) {
     placeholder.appendChild(icon);
 
     const label = document.createElement('span');
-    label.textContent = options.placeholderText || 'Gorsel yok';
+    label.textContent = options.placeholderText || 'Görsel yok';
     placeholder.appendChild(label);
 
     return placeholder;
@@ -282,7 +282,7 @@ function scraperSetImagePreview(target, src = '', options = {}) {
             target.textContent = '';
             target.appendChild(scraperCreateImagePlaceholder({
                 placeholderIcon: 'bi-image',
-                placeholderText: 'Gorsel yuklenemedi',
+                placeholderText: 'Görsel yüklenemedi',
             }));
         }, { once: true });
         target.appendChild(img);
@@ -373,12 +373,11 @@ function renderTranslationErrors(errors = []) {
 }
 
 function getPreviewPublishCategoryId() {
-    const value = pendingImportData?.site_defaults?.category_id ?? pendingImportData?.category_id ?? 0;
-    return parseInt(value, 10) || 0;
+    return parseInt(document.getElementById('prevCategoryEdit').value, 10) || 0;
 }
 
-function getPreviewPublishStatus() {
-    const status = pendingImportData?.site_defaults?.status || pendingImportData?.publish_status || '';
+function getPreviewDefaultStatus(data) {
+    const status = data.site_defaults?.status || data.publish_status || '';
     if (status === 'draft' || status === 'published') return status;
     if (typeof botDefaultStatus !== 'undefined' && (botDefaultStatus === 'draft' || botDefaultStatus === 'published')) {
         return botDefaultStatus;
@@ -528,12 +527,18 @@ function applyScraperPresentation(root = document) {
 let siteForm = null;
 
 function initScraperTabsAndSiteForm() {
+const restorableTabs = ['mappings', 'scrape'];
 document.querySelectorAll('.scraper-tab-link').forEach(link => {
     link.addEventListener('click', e => {
         e.preventDefault();
         const id = link.dataset.tab;
         document.querySelectorAll('.scraper-tab-link').forEach(l => l.classList.toggle('active', l.dataset.tab === id));
         document.querySelectorAll('.scraper-tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + id));
+        if (restorableTabs.includes(id)) {
+            history.replaceState(history.state, '', '#' + id);
+        } else if (restorableTabs.includes(location.hash.slice(1))) {
+            history.replaceState(history.state, '', location.pathname + location.search);
+        }
         if (id === 'imports') {
             const importsPane = document.getElementById('tab-imports');
             if (importsPane) {
@@ -542,6 +547,11 @@ document.querySelectorAll('.scraper-tab-link').forEach(link => {
         }
     });
 });
+
+const initialTab = location.hash.slice(1);
+if (restorableTabs.includes(initialTab)) {
+    document.querySelector('.scraper-tab-link[data-tab="' + initialTab + '"]')?.click();
+}
 
 const initialImportsPane = document.getElementById('tab-imports');
 if (initialImportsPane && initialImportsPane.classList.contains('active')) {
@@ -696,7 +706,7 @@ function editSite(id) {
         document.getElementById('sel_images').value = sel.images || '';
         document.getElementById('sel_download_links').value = sel.download_links || '';
         document.getElementById('sel_pagination').value = sel.pagination || '';
-        document.getElementById('max_images').value = set.max_images || 5;
+        document.getElementById('max_images').value = set.max_images ?? 5;
         document.getElementById('source_lang').value = set.source_lang || 'EN';
         document.getElementById('target_lang').value = set.target_lang || 'TR';
         document.getElementById('translate').checked = !!set.translate;
@@ -746,90 +756,186 @@ function resetSiteForm() {
     document.querySelector('[data-site-tab="basic"]')?.click();
 }
 
-/* ── Mapping Form ── */
-function initScraperMappingForm() {
-const mappingForm = document.getElementById('mappingForm');
-if (mappingForm) mappingForm.addEventListener('submit', e => {
-    e.preventDefault();
-    const fd = new FormData(mappingForm);
-    const data = {};
-    fd.forEach((v, k) => { if (k !== '_token') data[k] = v; });
-    const submitButton = mappingForm.querySelector('button[type="submit"]');
-    runScraperAsync(submitButton, '<i class="bi bi-hourglass-split"></i> Kaydediliyor...', () => apiPost('save_mapping', data)).then(r => {
-        if (r.success) { scraperToast(r.message, 'success'); setTimeout(() => location.reload(), 800); }
-        else scraperToast(r.error || 'Hata', 'error');
-    });
-});
-}
+/* ── Category mappings ── */
+function initScraperMappingWorkspace(workspace) {
+    const sources = [...workspace.querySelectorAll('[data-mapping-site]')];
+    const panels = new Map([...workspace.querySelectorAll('[data-mapping-site-panel]')]
+        .map(panel => [panel.dataset.mappingSitePanel, panel]));
+    const siteSelect = workspace.querySelector('[data-mapping-site-select]');
+    const siteName = workspace.querySelector('[data-mapping-site-name]');
+    const siteTotal = workspace.querySelector('[data-mapping-site-total]');
+    const toolbar = workspace.querySelector('[data-mapping-toolbar]');
+    const search = workspace.querySelector('[data-mapping-search]');
+    const searchCount = workspace.querySelector('[data-mapping-search-count]');
+    const noResults = workspace.querySelector('[data-mapping-no-results]');
+    const form = workspace.querySelector('#mappingForm');
+    const formTitle = workspace.querySelector('#scraperMappingFormTitle');
+    const newMapping = workspace.querySelector('[data-scraper-action="new-mapping"]');
+    const sessionKey = 'scraper-mapping-site:' + location.pathname
+        + (workspace.dataset.mappingsWorkspace === 'scrape' ? ':bulk' : '');
+    const fold = value => value.toLocaleLowerCase('tr').normalize('NFD').replace(/\p{M}/gu, '').replace(/ı/g, 'i');
+    const groupOpen = new Map();
+    const searchableText = new WeakMap();
+    let activePanel = panels.values().next().value;
+    let editorOpener = null;
+    let editorRequest = 0;
+    let saving = false;
 
-function editMapping(id) {
-    apiGet('get_mapping', { id }).then(r => {
-        if (!r.success || !r.mapping) return scraperToast('Eşleme bulunamadı', 'error');
-        const m = r.mapping;
-        const form = document.getElementById('mappingForm');
+    for (const panel of panels.values()) {
+        for (const row of panel.querySelectorAll('[data-mapping-record]')) {
+            searchableText.set(row, fold(row.dataset.mappingSearchText));
+        }
+    }
+
+    function filterMappings() {
+        const terms = fold(search.value).trim().split(/\s+/).filter(Boolean);
+        let matches = 0;
+        for (const group of activePanel.querySelectorAll('[data-mapping-game]')) {
+            let groupMatches = 0;
+            for (const row of group.querySelectorAll('[data-mapping-record]')) {
+                const matchesRow = terms.every(term => searchableText.get(row).includes(term));
+                row.hidden = !matchesRow;
+                if (matchesRow) groupMatches++;
+            }
+            group.hidden = groupMatches === 0;
+            if (terms.length) {
+                if (!groupOpen.has(group)) groupOpen.set(group, group.open);
+                group.open = groupMatches > 0;
+            } else if (groupOpen.has(group)) {
+                group.open = groupOpen.get(group);
+                groupOpen.delete(group);
+            }
+            matches += groupMatches;
+        }
+        searchCount.hidden = terms.length === 0;
+        searchCount.textContent = terms.length ? matches + ' sonuç' : '';
+        noResults.hidden = terms.length === 0 || matches > 0;
+    }
+
+    function closeEditor(restoreFocus = false) {
+        editorRequest++;
+        form.hidden = true;
+        form.reset();
+        newMapping.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) editorOpener?.focus();
+        editorOpener = null;
+    }
+
+    function selectSite(id) {
+        const panel = panels.get(id);
+        if (!panel || saving) {
+            siteSelect.value = activePanel.dataset.mappingSitePanel;
+            return;
+        }
+        if (panel !== activePanel) {
+            if (form) closeEditor();
+            search.value = '';
+            filterMappings();
+            activePanel.hidden = true;
+            activePanel = panel;
+        }
+        panel.hidden = false;
+        for (const source of sources) {
+            source.setAttribute('aria-pressed', String(source.dataset.mappingSite === id));
+        }
+        siteSelect.value = id;
+        siteName.textContent = panel.dataset.siteName;
+        siteTotal.textContent = panel.dataset.siteTotal + ' eşleme';
+        toolbar.hidden = !panel.querySelector('[data-mapping-game]');
+        try {
+            sessionStorage.setItem(sessionKey, id);
+        } catch {
+            // The current selection remains usable without storage.
+        }
+    }
+
+    function openEditor(opener, mapping = null) {
+        form.reset();
+        editorOpener = opener;
+        form.elements.mapping_id.value = mapping?.id || '';
+        form.elements.bot_site_id.value = activePanel.dataset.mappingSitePanel;
+        form.elements.remote_category_url.value = mapping?.remote_category_url || '';
+        form.elements.remote_category_name.value = mapping?.remote_category_name || '';
+        form.elements.local_category_id.value = mapping?.local_category_id || '';
+        form.elements.title_prefix.value = mapping?.title_prefix || '';
+        form.elements.status.value = mapping?.status || 'active';
+        formTitle.textContent = mapping ? 'Eşlemeyi düzenle' : 'Yeni eşleme';
+        form.hidden = false;
+        newMapping.setAttribute('aria-expanded', 'true');
+        form.elements.remote_category_url.focus();
+    }
+
+    let initialSource = activePanel.dataset.mappingSitePanel;
+    try {
+        initialSource = sessionStorage.getItem(sessionKey) || initialSource;
+    } catch {
+        // Use the source rendered by the server.
+    }
+    selectSite(panels.has(initialSource) ? initialSource : activePanel.dataset.mappingSitePanel);
+
+    siteSelect.addEventListener('change', () => selectSite(siteSelect.value));
+    search.addEventListener('input', filterMappings);
+    workspace.addEventListener('click', async event => {
+        const button = event.target.closest('button');
+        if (!button || saving) return;
+        if (button.dataset.mappingSite) {
+            selectSite(button.dataset.mappingSite);
+            return;
+        }
         if (!form) return;
-        
-        form.querySelector('[name="mapping_id"]').value = m.id;
-        form.querySelector('[name="bot_site_id"]').value = m.bot_site_id;
-        form.querySelector('[name="remote_category_url"]').value = m.remote_category_url;
-        form.querySelector('[name="title_prefix"]').value = m.title_prefix || '';
-        form.querySelector('[name="local_category_id"]').value = m.local_category_id || '';
-        
-        form.querySelector('button[type="submit"]').innerHTML = '<i class="bi bi-save"></i> Güncelle';
-        document.querySelector('#tab-mappings .card-header').textContent = 'Kategori Eşleme Düzenle';
-        
-        const cancelBtn = document.getElementById('btnCancelMapping');
-        scraperShow(cancelBtn, 'scraper-visible-inline');
-        
-        document.querySelector('[data-tab="mappings"]')?.click();
-        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        switch (button.dataset.scraperAction) {
+            case 'new-mapping':
+                if (editorOpener === button && !form.hidden) {
+                    closeEditor(true);
+                } else {
+                    editorRequest++;
+                    openEditor(button);
+                }
+                break;
+            case 'reset-mapping-form':
+                closeEditor(true);
+                break;
+            case 'edit-mapping': {
+                const request = ++editorRequest;
+                const result = await apiGet('get_mapping', { id: button.dataset.mappingId });
+                if (request !== editorRequest || saving) return;
+                if (!result.success || !result.mapping) {
+                    scraperToast(result.error || 'Eşleme bulunamadı.', 'error');
+                    return;
+                }
+                if (String(result.mapping.bot_site_id) === activePanel.dataset.mappingSitePanel) {
+                    openEditor(button, result.mapping);
+                }
+                break;
+            }
+        }
     });
-}
 
-function resetMappingForm() {
-    const form = document.getElementById('mappingForm');
-    if (!form) return;
-    form.reset();
-    form.querySelector('[name="mapping_id"]').value = '';
-    form.querySelector('button[type="submit"]').innerHTML = '<i class="bi bi-plus-circle"></i> Ekle';
-    document.querySelector('#tab-mappings .card-header').textContent = 'Kategori Eşleme Ekle';
-    
-    const cancelBtn = document.getElementById('btnCancelMapping');
-    scraperHide(cancelBtn, 'scraper-visible-inline');
+    form?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (saving) return;
+        const { _token, ...data } = Object.fromEntries(new FormData(form));
+        saving = true;
+        const submit = form.querySelector('button[type="submit"]');
+        const result = await runScraperAsync(submit, 'Kaydediliyor…', () => apiPost('save_mapping', data));
+        if (result.success) {
+            scraperToast(result.message, 'success');
+            setTimeout(() => location.reload(), 600);
+            return;
+        }
+        saving = false;
+        scraperToast(result.error || 'Eşleme kaydedilemedi.', 'error');
+    });
 }
 
 function deleteMapping(id) {
     apiPost('delete_mapping', { id }).then(r => {
         if (r.success) { scraperToast(r.message, 'success'); setTimeout(() => location.reload(), 600); }
+        else scraperToast(r.error || 'Eşleme silinemedi.', 'error');
     });
 }
 
 /* ── Scrape Operations ── */
-function toggleMappingGroup(button) {
-    const groupId = button?.getAttribute('data-scraper-group') || '';
-    if (!groupId) return;
-
-    const willOpen = button.getAttribute('aria-expanded') !== 'true';
-    button.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-    button.classList.toggle('is-open', willOpen);
-    button.closest('.scraper-mapping-group-row')?.classList.toggle('is-collapsed', !willOpen);
-
-    document.querySelectorAll(`[data-scraper-group="${groupId}"]`).forEach(row => {
-        if (row.classList.contains('scraper-mapping-item-row')) {
-            row.classList.toggle('is-group-collapsed', !willOpen);
-            row.hidden = !willOpen;
-            return;
-        }
-
-        if (row.classList.contains('scraper-subrow')) {
-            row.classList.toggle('is-group-collapsed', !willOpen);
-            if (!willOpen) {
-                scraperHide(row);
-            }
-        }
-    });
-}
-
 function testConnection() {
     const url = document.getElementById('site_base_url')?.value;
     if (!url) return scraperToast('URL girin', 'error');
@@ -954,8 +1060,8 @@ function scrapeSingle() {
     runScraperAsync(btn, '<i class="bi bi-hourglass-split"></i> Çekiliyor...', () => apiPost('scrape_single', { site_id: siteId, url })).then(r => {
         if (r.success) {
             if (r.warning) scraperToast(r.warning, 'warning');
-            if (r.skipped) scraperToast('Bu konu daha önce çekilmiş; duplicate ayarına göre tekrar çekilmedi.', 'warning');
-            scraperToast('İçerik çekildi! Import ID: ' + r.import_id, 'success');
+            if (r.skipped) scraperToast('Bu konu daha önce çekilmiş; tekrar eden içerik ayarına göre tekrar çekilmedi.', 'warning');
+            scraperToast('İçerik çekildi! Aktarım numarası: ' + r.import_id, 'success');
             setTimeout(() => location.reload(), 1200);
         } else scraperToast(r.error || 'Hata', 'error');
     });
@@ -1172,12 +1278,23 @@ function getPreviewContentValue(imp = {}) {
 
 function populatePreviewModal(imp) {
     const modal = document.getElementById('previewModal');
+    const transferButton = modal.querySelector('[data-scraper-action="publish-import"]');
+    if (transferButton.getAttribute('aria-busy') !== 'true') transferButton.disabled = false;
+    showPreviewTransferStatus();
 
     const authorVal = imp.author_topic || imp.author || imp.detected_author || imp.author_name || '';
     const versionVal = imp.topic_version || imp.version || imp.detected_version || '';
 
     // Set editable fields
     document.getElementById('prevTitleEdit').value = imp.translated_title || imp.source_title || imp.title || '';
+    const categoryInput = document.getElementById('prevCategoryEdit');
+    const statusInput = document.getElementById('prevPublishStatus');
+    categoryInput.value = imp.site_defaults?.category_id || imp.category_id || '';
+    statusInput.value = getPreviewDefaultStatus(imp);
+    categoryInput.disabled = statusInput.disabled = Number(imp.topic_id) > 0;
+    const duplicateWarning = document.getElementById('previewDuplicateWarning');
+    duplicateWarning.textContent = imp.duplicate_warning || '';
+    duplicateWarning.hidden = !imp.duplicate_warning;
     document.getElementById('prevAuthorTopicEdit').value = authorVal;
     document.getElementById('prevTopicVersionEdit').value = versionVal;
 
@@ -1226,7 +1343,7 @@ function populatePreviewModal(imp) {
             if (parts.length > 1) {
                 addPrevDownloadRow(parts[0].trim(), parts.slice(1).join('|').trim());
             } else {
-                addPrevDownloadRow('İndirme Linki', parts[0].trim());
+                addPrevDownloadRow('İndirme Bağlantısı', parts[0].trim());
             }
         });
     } else {
@@ -1316,7 +1433,7 @@ function showPreviewLoadingPopup(url = '') {
     if (version) version.value = '';
 
     const downloads = document.getElementById('prevDownloadsContainer');
-    if (downloads) downloads.innerHTML = '<div class="crm-gallery-empty">İndirme linkleri hazırlanıyor...</div>';
+    if (downloads) downloads.innerHTML = '<div class="crm-gallery-empty">İndirme bağlantıları hazırlanıyor...</div>';
 
     const source = document.getElementById('prevSource');
     if (source) {
@@ -1571,7 +1688,7 @@ function warnAboutSelectedImportedTopics(selector) {
         .filter(item => item.checked && item.dataset.imported === '1');
     if (!selectedImported.length) return;
 
-    const message = `${selectedImported.length} konu daha önce çekilmiş. Bot duplicate ayarına göre atlanacak, güncellenecek veya taslak kopya oluşturulacak.`;
+    const message = `${selectedImported.length} konu daha önce çekilmiş. Bot tekrar eden içerik ayarına göre atlanacak, güncellenecek veya taslak kopya oluşturulacak.`;
     scraperToast(message, 'warning');
 }
 
@@ -1586,16 +1703,10 @@ function setBulkProgress(mappingId, progress) {
 function getBulkPageRange(mappingId) {
     const startInput = document.getElementById('bulk-page-start-' + mappingId);
     const endInput = document.getElementById('bulk-page-end-' + mappingId);
-    const startValue = parseInt(startInput?.value || '1', 10) || 1;
-    const endValue = parseInt(endInput?.value || startValue, 10) || startValue;
-    const start = Math.max(1, Math.min(startValue, endValue));
-    const end = Math.max(1, Math.max(startValue, endValue));
-
-    return {
-        start,
-        end,
-        total: end - start + 1,
-    };
+    const range = normalizeScraperPageRange(startInput?.value, endInput?.value);
+    if (startInput) startInput.value = String(range.start);
+    if (endInput) endInput.value = String(range.end);
+    return range;
 }
 
 async function listBulkMappingTopics(mappingId, siteId, categoryUrl, localCatId) {
@@ -1611,7 +1722,6 @@ async function listBulkMappingTopics(mappingId, siteId, categoryUrl, localCatId)
     const topics = [];
     const seen = new Set();
     let currentUrl = categoryUrl;
-    let pagesFetched = 0;
     let pagesInRangeFetched = 0;
     let errorMessage = '';
     const maxTopicsPerPage = typeof botBulkMaxTopicsPerPage !== 'undefined' ? (parseInt(botBulkMaxTopicsPerPage, 10) || 0) : 0;
@@ -1645,10 +1755,11 @@ async function listBulkMappingTopics(mappingId, siteId, categoryUrl, localCatId)
             break;
         }
 
-        pagesFetched = page;
         if (isInRange) {
             pagesInRangeFetched++;
-            (result.urls || []).forEach(item => {
+            const pageItems = result.urls || [];
+            const limitedItems = maxTopicsPerPage > 0 ? pageItems.slice(0, maxTopicsPerPage) : pageItems;
+            limitedItems.forEach(item => {
                 const topic = normalizeDiscoveredTopic(item, topics.length);
                 if (topic.url && !seen.has(topic.url)) {
                     seen.add(topic.url);
@@ -1664,11 +1775,7 @@ async function listBulkMappingTopics(mappingId, siteId, categoryUrl, localCatId)
             detail: `Aralık: ${pageRange.start}-${pageRange.end}`,
         });
 
-        if (!result.next_url || page === pageRange.end) break;
-        if (maxTopicsPerPage > 0 && topics.length >= maxTopicsPerPage) {
-            topics.length = maxTopicsPerPage;
-            break;
-        }
+        if (!result.next_url || result.next_url === currentUrl || page === pageRange.end) break;
         currentUrl = result.next_url;
     }
 
@@ -1687,6 +1794,19 @@ async function listBulkMappingTopics(mappingId, siteId, categoryUrl, localCatId)
         <div class="mapping-topic-grid">${topics.map((item, i) => renderBulkTopicCard(item, i, siteId, localCatId, mappingId)).join('')}</div>
     `;
     applyScraperPresentation(list);
+}
+
+async function transferBulkTopic(topic, siteId, mappingId, categoryId) {
+    const result = await apiPost('scrape_single', { site_id: siteId, mapping_id: mappingId, url: topic.url });
+    if (result.warning) scraperToast(result.warning, 'warning');
+    if (!result.success || result.skipped || result.topic_url) return result;
+    if (!result.import_id) return { success: false, error: 'Aktarım kaydı oluşturulamadı.' };
+
+    return apiPost('publish_import', {
+        import_id: result.import_id,
+        category_id: categoryId,
+        publish_status: result.data?.site_defaults?.status || (typeof botDefaultStatus !== 'undefined' ? botDefaultStatus : 'published'),
+    });
 }
 
 async function scrapeBulkTopics(mappingId) {
@@ -1711,6 +1831,7 @@ async function scrapeBulkTopics(mappingId) {
     let success = 0;
     let failed = 0;
     let skipped = 0;
+    let stopped = false;
     const total = selectedTopics.length;
     const actionButton = document.querySelector(`[data-scraper-action="scrape-bulk"][data-mapping-id="${mappingId}"]`);
     const actionButtonState = actionButton && window.adminAsync ? window.adminAsync.setButtonLoading(actionButton, {
@@ -1728,28 +1849,14 @@ async function scrapeBulkTopics(mappingId) {
             detail: state.pageRange ? `Aralık: ${state.pageRange.start}-${state.pageRange.end}` : '',
         });
 
-        try {
-            const result = await apiPost('scrape_single', { site_id: state.siteId, mapping_id: mappingId, url: topic.url });
-            if (result.warning) scraperToast(result.warning, 'warning');
-            if (result.skipped) {
-                skipped++;
-                continue;
-            }
-            if (result.success && result.import_id) {
-                const publishResult = await apiPost('publish_import', {
-                    import_id: result.import_id,
-                    category_id: state.localCatId,
-                    publish_status: result.data?.site_defaults?.status || (typeof botDefaultStatus !== 'undefined' ? botDefaultStatus : 'published'),
-                });
-                if (publishResult.success) success++;
-                else failed++;
-            } else {
-                failed++;
-                if (typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1') break;
-            }
-        } catch (e) {
+        const result = await transferBulkTopic(topic, state.siteId, mappingId, state.localCatId).catch(normalizeApiError);
+        if (result.skipped) {
+            skipped++;
+        } else if (result.success) {
+            success++;
+        } else {
             failed++;
-            if (typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1') break;
+            stopped = typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1';
         }
 
         setBulkProgress(mappingId, {
@@ -1757,13 +1864,14 @@ async function scrapeBulkTopics(mappingId) {
             current: i + 1,
             success,
             failed,
-            message: `${i + 1}. içerik tamamlandı`,
-            detail: `${success} içerik aktarıldı, ${failed} hata`,
+            message: stopped ? 'Toplu çekim durdu' : `${i + 1}/${total} içerik işlendi`,
+            detail: result.error || `${success} aktarıldı, ${skipped} atlandı, ${failed} hatalı`,
         });
+        if (stopped) break;
     }
 
     if (window.adminAsync) window.adminAsync.restoreButton(actionButtonState);
-    scraperToast(`Toplu çekim tamamlandı: ${success} içerik aktarıldı, ${failed} hatalı`, failed ? 'error' : 'success');
+    scraperToast(`Toplu çekim ${stopped ? 'durdu' : 'tamamlandı'}. ${success} aktarıldı, ${skipped} atlandı, ${failed} hatalı.`, failed ? 'warning' : 'success');
 }
 
 /* ── All Categories Scrape Operations ── */
@@ -1776,7 +1884,7 @@ let allCategoriesTopicState = {
 let allCategoriesScanController = null;
 let allCategoriesScanRunId = 0;
 
-function normalizeAllCategoriesPageRange(startValue, endValue) {
+function normalizeScraperPageRange(startValue, endValue) {
     const parsePage = (value, fallback) => {
         const parsed = parseInt(value, 10);
         const safeValue = Number.isFinite(parsed) ? parsed : fallback;
@@ -1927,7 +2035,7 @@ async function listAllCategoriesTopics() {
     const isCurrentRun = () => runId === allCategoriesScanRunId && !controller?.signal.aborted;
     allCategoriesScanController = controller;
 
-    const pageRange = normalizeAllCategoriesPageRange(startInput?.value, endInput?.value);
+    const pageRange = normalizeScraperPageRange(startInput?.value, endInput?.value);
     const { start, end } = pageRange;
     const filterSiteId = parseInt(siteFilterSelect?.value || '0', 10) || 0;
 
@@ -2251,6 +2359,7 @@ async function scrapeAllSelectedTopics() {
     let success = 0;
     let failed = 0;
     let skipped = 0;
+    let stopped = false;
     const total = selectedTopics.length;
 
     const actionButton = document.querySelector('[data-scraper-action="scrape-all-selected-topics"]');
@@ -2275,46 +2384,22 @@ async function scrapeAllSelectedTopics() {
             });
         }
 
-        try {
-            const result = await apiPost('scrape_single', {
-                site_id: topic.siteId,
-                mapping_id: topic.mappingId,
-                url: topic.url
-            });
-
-            if (result.warning) scraperToast(result.warning, 'warning');
-            if (result.skipped) {
-                skipped++;
-                if (cardEl) cardEl.classList.add('is-imported');
-                continue;
-            }
-
-            if (result.success && result.import_id) {
-                const publishResult = await apiPost('publish_import', {
-                    import_id: result.import_id,
-                    category_id: topic.localCatId,
-                    publish_status: result.data?.site_defaults?.status || (typeof botDefaultStatus !== 'undefined' ? botDefaultStatus : 'published'),
-                });
-
-                if (publishResult.success) {
-                    success++;
-                    if (cardEl) {
-                        cardEl.classList.add('is-imported');
-                        const body = cardEl.querySelector('.mapping-topic-body');
-                        if (body && !cardEl.querySelector('.admin-badge-success')) {
-                            body.insertAdjacentHTML('afterbegin', '<span class="admin-badge admin-badge-success mb-1"><i class="bi bi-check-circle"></i> Çekildi</span>');
-                        }
-                    }
-                } else {
-                    failed++;
+        const result = await transferBulkTopic(topic, topic.siteId, topic.mappingId, topic.localCatId).catch(normalizeApiError);
+        if (result.skipped) {
+            skipped++;
+            cardEl?.classList.add('is-imported');
+        } else if (result.success) {
+            success++;
+            if (cardEl) {
+                cardEl.classList.add('is-imported');
+                const body = cardEl.querySelector('.mapping-topic-body');
+                if (body && !cardEl.querySelector('.admin-badge-success')) {
+                    body.insertAdjacentHTML('afterbegin', '<span class="admin-badge admin-badge-success mb-1"><i class="bi bi-check-circle"></i> Çekildi</span>');
                 }
-            } else {
-                failed++;
-                if (typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1') break;
             }
-        } catch (e) {
+        } else {
             failed++;
-            if (typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1') break;
+            stopped = typeof botBulkContinueOnError !== 'undefined' && botBulkContinueOnError !== '1';
         }
 
         if (progressEl) {
@@ -2323,14 +2408,15 @@ async function scrapeAllSelectedTopics() {
                 current: i + 1,
                 success,
                 failed,
-                message: `Toplu Çekim: ${i + 1}/${total} konu tamamlandı`,
-                detail: `${success} içerik eklendi, ${skipped} atlandı, ${failed} hata`,
+                message: stopped ? 'Toplu çekim durdu' : `${i + 1}/${total} konu işlendi`,
+                detail: result.error || `${success} aktarıldı, ${skipped} atlandı, ${failed} hatalı`,
             });
         }
+        if (stopped) break;
     }
 
     if (window.adminAsync) window.adminAsync.restoreButton(actionButtonState);
-    scraperToast(`Tüm kategorilerden çekim tamamlandı: ${success} başarılı, ${skipped} atlandı, ${failed} hatalı.`, failed ? 'warning' : 'success');
+    scraperToast(`Tüm kategorilerden çekim ${stopped ? 'durdu' : 'tamamlandı'}. ${success} aktarıldı, ${skipped} atlandı, ${failed} hatalı.`, failed ? 'warning' : 'success');
 }
 
 function previewAndScrapeTopic(btnEl, url, siteId, localCatId, mappingId = 0) {
@@ -2344,7 +2430,7 @@ function previewAndScrapeTopic(btnEl, url, siteId, localCatId, mappingId = 0) {
         if (r.success) {
             const defaults = ensurePreviewSiteDefaults(r.data);
             if (localCatId) defaults.category_id = localCatId;
-            // Önce veriler hazır, sonra popup'ı aç
+            r.data.duplicate_warning = r.warning || '';
             showPreviewPopup(r.data);
             scraperToast('Önizleme hazır!', 'success');
         } else {
@@ -2358,12 +2444,29 @@ function previewAndScrapeTopic(btnEl, url, siteId, localCatId, mappingId = 0) {
     });
 }
 
-function publishImport() {
+function showPreviewTransferStatus(message = '', isError = false) {
+    const status = document.getElementById('previewTransferStatus');
+    status.textContent = message;
+    status.classList.toggle('is-error', isError);
+    status.hidden = !message;
+}
+
+async function publishImport(button) {
+    if (button.disabled) return;
     const importId = document.getElementById('publish_import_id')?.value;
     const categoryId = getPreviewPublishCategoryId();
-    const status = getPreviewPublishStatus();
+    const status = document.getElementById('prevPublishStatus').value;
+    const preview = pendingImportData;
 
-    if (!categoryId && !importId) return scraperToast('Yerel kategori bulunamadı. Eşleştirmede kategori seçin.', 'error');
+    if (!importId && !preview) {
+        showPreviewTransferStatus('Aktarılacak içerik bulunamadı.', true);
+        return;
+    }
+    if (!categoryId) {
+        showPreviewTransferStatus('İçeriği aktarmak için bir hedef kategori seçin.', true);
+        document.getElementById('prevCategoryEdit').focus();
+        return;
+    }
 
     // Capture edited fields
     const editedTitle = document.getElementById('prevTitleEdit').value;
@@ -2373,7 +2476,7 @@ function publishImport() {
 
     const dlNames = document.querySelectorAll('#prevDownloadsContainer input.dl-name');
     const dlUrls = document.querySelectorAll('#prevDownloadsContainer input.dl-url');
-    let editedDownloadsArr = [];
+    const editedDownloadsArr = [];
     dlNames.forEach((n, i) => {
         const u = dlUrls[i].value.trim();
         if (u) {
@@ -2382,67 +2485,46 @@ function publishImport() {
     });
     const editedDownloads = editedDownloadsArr.join('\n');
 
+    const edits = {
+        title: editedTitle,
+        author_topic: editedAuthorTopic,
+        topic_version: editedTopicVersion,
+        content: editedContent,
+        download_links: editedDownloads,
+    };
+    const payload = { category_id: categoryId, publish_status: status };
+    const action = importId ? 'publish_import' : 'save_and_publish_import';
     if (importId) {
-        apiPost('publish_import', {
-            import_id: importId,
-            category_id: categoryId,
-            publish_status: status,
-            title: editedTitle,
-            author_topic: editedAuthorTopic,
-            topic_version: editedTopicVersion,
-            content: editedContent,
-            download_links: editedDownloads
-        }).then(r => {
-            if (r.success) { 
-                scraperToast(r.message, 'success'); 
-                const btnGo = document.getElementById('btnGoToTopic');
-                if (btnGo && r.topic_url) {
-                    btnGo.href = r.topic_url;
-                    scraperShow(btnGo);
-                } else {
-                    setTimeout(() => location.reload(), 800); 
-                }
-            } else {
-                scraperToast(r.error || r.message || 'Hata', 'error');
-            }
-        });
-    } else if (pendingImportData) {
-        // Update pending data with edits
-        pendingImportData.title = editedTitle;
-        pendingImportData.translated_title = editedTitle;
-        pendingImportData.author_topic = editedAuthorTopic;
-        pendingImportData.topic_version = editedTopicVersion;
-        pendingImportData.content = editedContent;
-        pendingImportData.translated_content = editedContent;
-        pendingImportData.download_links = editedDownloads;
-
-        const payload = {
-            category_id: categoryId,
-            publish_status: status,
-            data: pendingImportData
-        };
-        apiPost('save_and_publish_import', payload).then(r => {
-            if (r.success) { 
-                scraperToast(r.message, 'success'); 
-                const btnGo = document.getElementById('btnGoToTopic');
-                if (btnGo && r.topic_url) {
-                    btnGo.href = r.topic_url;
-                    scraperShow(btnGo);
-                } else {
-                    setTimeout(() => location.reload(), 800); 
-                }
-            } else {
-                scraperToast(r.error || r.message || 'Hata', 'error');
-            }
-        });
+        Object.assign(payload, edits, { import_id: importId });
     } else {
-        scraperToast('Aktarılacak içerik bulunamadı', 'error');
+        payload.data = { ...preview, ...edits, translated_title: editedTitle, translated_content: editedContent };
+    }
+
+    showPreviewTransferStatus('İçerik aktarılıyor…');
+    const result = await runScraperAsync(button, '<i class="bi bi-hourglass-split" aria-hidden="true"></i> Aktarılıyor…', () => apiPost(action, payload));
+    if (preview !== pendingImportData) return;
+    if (!result.success) {
+        showPreviewTransferStatus(result.error || result.message || 'İçerik aktarılamadı.', true);
+        return;
+    }
+
+    showPreviewTransferStatus(result.message || 'İçerik aktarıldı.');
+    button.disabled = true;
+    const btnGo = document.getElementById('btnGoToTopic');
+    if (result.topic_url) {
+        btnGo.href = result.topic_url;
+        scraperShow(btnGo);
+    } else {
+        setTimeout(() => {
+            if (preview === pendingImportData) location.reload();
+        }, 800);
     }
 }
 
 function deleteImport(id) {
     apiPost('delete_import', { id }).then(r => {
         if (r.success) { scraperToast(r.message, 'success'); setTimeout(() => location.reload(), 600); }
+        else scraperToast(r.error || 'Aktarım kaydı silinemedi.', 'error');
     });
 }
 
@@ -2633,10 +2715,6 @@ document.addEventListener('click', function(event) {
         editSite(action.getAttribute('data-site-id'));
     } else if (actionName === 'delete-site') {
         deleteSite(action.getAttribute('data-site-id'));
-    } else if (actionName === 'reset-mapping-form') {
-        resetMappingForm();
-    } else if (actionName === 'toggle-mapping-group') {
-        toggleMappingGroup(action);
     } else if (actionName === 'list-mapping-topics') {
         listMappingTopics(
             action.getAttribute('data-mapping-id'),
@@ -2644,8 +2722,6 @@ document.addEventListener('click', function(event) {
             action.getAttribute('data-category-url') || '',
             action.getAttribute('data-local-cat-id') || 0
         );
-    } else if (actionName === 'edit-mapping') {
-        editMapping(action.getAttribute('data-mapping-id'));
     } else if (actionName === 'delete-mapping') {
         deleteMapping(action.getAttribute('data-mapping-id'));
     } else if (actionName === 'hide-target') {
@@ -2673,7 +2749,7 @@ document.addEventListener('click', function(event) {
     } else if (actionName === 'add-prev-download') {
         addPrevDownloadRow();
     } else if (actionName === 'publish-import') {
-        publishImport();
+        publishImport(action);
     } else if (actionName === 'list-all-categories-topics') {
         listAllCategoriesTopics();
     } else if (actionName === 'scrape-all-selected-topics') {
@@ -2727,7 +2803,7 @@ document.addEventListener('error', function(event) {
 function initScraperPage() {
     initScraperTabsAndSiteForm();
     initScraperSiteRuleRows();
-    initScraperMappingForm();
+    document.querySelectorAll('[data-mappings-workspace]').forEach(initScraperMappingWorkspace);
     initScraperPreviewModalEvents();
     initScraperBotSettingsForm();
     initScraperDelegates();

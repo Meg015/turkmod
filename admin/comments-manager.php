@@ -22,6 +22,7 @@ if (!in_array($status, $allowedStatuses, true)) {
 $search = trim($_GET['search'] ?? '');
 $topicId = (int)($_GET['topic_id'] ?? 0);
 $userId = (int)($_GET['user_id'] ?? 0);
+$focusedCommentId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 0;
 $userState = (string)($_GET['user_state'] ?? 'all');
 $allowedUserStates = ['all', 'banned', 'restricted'];
 if (!in_array($userState, $allowedUserStates, true)) {
@@ -35,9 +36,14 @@ if (!in_array($dateRange, $allowedDateRanges, true)) {
 $page = max(1, (int)($_GET['page'] ?? 1));
 $perPage = adminPaginationPerPage();
 
-$commentsManagerBuildWhereClause = static function (string $status, string $search, int $topicId, int $userId, string $userState, string $dateRange, bool $hasRestrictionTable): array {
+$commentsManagerBuildWhereClause = static function (string $status, string $search, int $topicId, int $userId, string $userState, string $dateRange, bool $hasRestrictionTable) use ($focusedCommentId): array {
     $where = ['1=1'];
     $params = [];
+
+    if ($focusedCommentId > 0) {
+        $where[] = 'c.id = ?';
+        $params[] = $focusedCommentId;
+    }
 
     if ($status !== 'all') {
         if ($status === 'deleted') {
@@ -120,7 +126,7 @@ $commentsManagerHasRestrictionTable = function_exists('usersTableExists')
     ? usersTableExists($pdo, 'user_restrictions')
     : $commentsManagerTableExists($pdo, 'user_restrictions');
 
-$commentsManagerFilterQuery = static function (array $overrides = []) use ($status, $search, $topicId, $userId, $userState, $dateRange): array {
+$commentsManagerFilterQuery = static function (array $overrides = []) use ($status, $search, $topicId, $userId, $userState, $dateRange, $focusedCommentId): array {
     $query = [
         'status' => $status,
         'search' => $search,
@@ -128,6 +134,7 @@ $commentsManagerFilterQuery = static function (array $overrides = []) use ($stat
         'user_id' => $userId,
         'user_state' => $userState,
         'date_range' => $dateRange,
+        'id' => $focusedCommentId,
     ];
 
     foreach ($overrides as $key => $value) {
@@ -138,7 +145,7 @@ $commentsManagerFilterQuery = static function (array $overrides = []) use ($stat
         if ($value === null || $value === '') {
             return false;
         }
-        if (in_array($key, ['topic_id', 'user_id', 'page'], true)) {
+        if (in_array($key, ['topic_id', 'user_id', 'page', 'id'], true)) {
             return (int)$value > 0;
         }
         if (in_array($key, ['status', 'user_state', 'date_range'], true)) {
@@ -1043,6 +1050,13 @@ require_once __DIR__ . '/header.php';
         ['href' => '?' . http_build_query($commentsManagerFilterQuery(['status' => 'deleted', 'page' => null])), 'label' => 'Silinenler', 'icon' => 'bi-trash'],
     ]) ?>
 
+    <?php if ($focusedCommentId > 0): ?>
+        <div class="ui-cluster">
+            <span class="ui-admin-badge ui-admin-badge-info">Yorum #<?= $focusedCommentId ?></span>
+            <a href="comments-manager.php" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-outline">Tüm yorumlara dön</a>
+        </div>
+    <?php endif; ?>
+
     <div class="comments-manager-shell">
         <aside class="comments-manager-sidebar">
             <section class="comments-manager-facet ui-card">
@@ -1092,6 +1106,7 @@ require_once __DIR__ . '/header.php';
         <main class="comments-manager-board ui-card">
             <div class="comments-manager-toolbar">
                 <form method="get" action="comments-manager.php" class="comments-manager-search-form admin-filter-form">
+                    <?php if ($focusedCommentId > 0): ?><input type="hidden" name="id" value="<?= $focusedCommentId ?>"><?php endif; ?>
                     <input type="hidden" name="status" value="<?= htmlspecialchars($status) ?>">
                     <input type="hidden" name="topic_id" value="<?= (int) $topicId ?>">
                     <input type="hidden" name="user_id" value="<?= (int) $userId ?>">

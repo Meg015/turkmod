@@ -37,7 +37,7 @@ function scraperCacheDirectory(string $bucket): string
 function scraperReadJsonCache(string $bucket, string $key, int $ttlSeconds): ?array
 {
     $ttlSeconds = max(1, $ttlSeconds);
-    $file = scraperCacheDirectory($bucket) . '/' . hash('crc32b', $key) . '.json';
+    $file = scraperCacheDirectory($bucket) . '/' . hash('sha256', $key) . '.json';
     if (!is_file($file) || (time() - filemtime($file)) > $ttlSeconds) {
         return null;
     }
@@ -113,7 +113,7 @@ function scraperResolveMappingSite(PDO $pdo, int $mappingId): ?array
         return null;
     }
 
-    $stmt = $pdo->prepare('SELECT bot_site_id, remote_category_url FROM bot_category_mappings WHERE id = ? LIMIT 1');
+    $stmt = $pdo->prepare('SELECT bot_site_id, remote_category_url, status FROM bot_category_mappings WHERE id = ? LIMIT 1');
     $stmt->execute([$mappingId]);
     $mapping = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -254,7 +254,7 @@ $allowedActions = [
 
 if (!in_array($action, $allowedActions, true)) {
     http_response_code(400);
-    scraperApiRespond(['success' => false, 'error' => 'Geçersiz action.']);
+    scraperApiRespond(['success' => false, 'error' => 'Geçersiz işlem.']);
     exit;
 }
 
@@ -298,6 +298,7 @@ function scraperImportDataFromResult(int $siteId, string $url, array $result, ?i
         'bot_job_id' => $jobId,
         'bot_site_id' => $siteId,
         'source_url' => $url,
+        'source_published_at' => $result['source_published_at'] ?? null,
         'source_title' => $result['title'] ?? '',
         'translated_title' => $result['translated_title'] ?: null,
         'author_topic' => $result['author_topic'] ?? null,
@@ -319,13 +320,27 @@ function scraperDraftSourceUrl(string $url): string
     return $url . $separator . 'draft-' . date('YmdHis') . '-' . bin2hex(random_bytes(3));
 }
 
+function scraperScanTargetError(PDO $pdo, array $site, ?int $mappingId): ?string
+{
+    if ($site['status'] !== 'active') {
+        return 'Kaynak site pasif. Taramak için önce siteyi etkinleştirin.';
+    }
+    if ($mappingId) {
+        $mapping = scraperResolveMappingSite($pdo, $mappingId);
+        if (!$mapping || (int) $mapping['bot_site_id'] !== (int) $site['id'] || $mapping['status'] !== 'active') {
+            return 'Bu kaynak site için etkin bir kategori eşlemesi seçin.';
+        }
+    }
+    return null;
+}
+
 function scraperResolvePublishDefaults(PDO $pdo, array $site, ?int $mappingId, array $botSettings): array
 {
     $categoryId = 0;
     if ($mappingId) {
         try {
-            $stmt = $pdo->prepare("SELECT local_category_id FROM bot_category_mappings WHERE id = ? LIMIT 1");
-            $stmt->execute([$mappingId]);
+            $stmt = $pdo->prepare("SELECT local_category_id FROM bot_category_mappings WHERE id = ? AND bot_site_id = ? LIMIT 1");
+            $stmt->execute([$mappingId, (int) $site['id']]);
             $categoryId = (int)($stmt->fetchColumn() ?: 0);
         } catch (Throwable $e) { error_log('[silent-catch] ' . $e->getMessage()); }
     }
@@ -371,8 +386,8 @@ try {
 
         case 'delete_site':
             $id = (int)($_POST['id'] ?? 0);
-            deleteScraperSite($pdo, $id);
-            scraperApiRespond(['success' => true, 'message' => 'Site silindi.']);
+            $deleted = deleteScraperSite($pdo, $id);
+            scraperApiRespond(['success' => $deleted, 'message' => $deleted ? 'Site silindi.' : 'Site silinemedi.']);
             break;
 
         case 'get_site':
@@ -407,8 +422,8 @@ try {
 
         case 'delete_mapping':
             $id = (int)($_POST['id'] ?? 0);
-            deleteScraperMapping($pdo, $id);
-            scraperApiRespond(['success' => true, 'message' => 'Eşleme silindi.']);
+            $deleted = deleteScraperMapping($pdo, $id);
+            scraperApiRespond(['success' => $deleted, 'message' => $deleted ? 'Eşleme silindi.' : 'Eşleme silinemedi.']);
             break;
 
         // -- Scrape Operations ---------------------------------
@@ -442,6 +457,10 @@ try {
                 scraperApiRespond(['success' => false, 'error' => 'Site bulunamadı.']);
                 break;
             }
+            if ($targetError = scraperScanTargetError($pdo, $site, $mappingId)) {
+                scraperApiRespond(['success' => false, 'error' => $targetError]);
+                break;
+            }
             $selectors = json_decode($site['selectors'] ?? '{}', true) ?: [];
             $botSettings = getScraperBotSettings($pdo);
             $requestedCoverLookupLimit = array_key_exists('cover_lookup_limit', $_POST)
@@ -451,7 +470,7 @@ try {
                 ?? max(0, min(50, (int)($botSettings['bot_discover_cover_lookup_limit'] ?? 2)));
             $maxTopics = max(0, (int)($botSettings['bot_bulk_max_topics_per_page'] ?? 0));
             $discoverCacheKey = implode('|', [
-                'v3',
+                'v4',
                 (string)$siteId,
                 $categoryUrl,
                 (string)$coverLookupLimit,
@@ -537,6 +556,10 @@ try {
                 scraperApiRespond(['success' => false, 'error' => 'Site bulunamadı.']);
                 break;
             }
+            if ($targetError = scraperScanTargetError($pdo, $site, $mappingId)) {
+                scraperApiRespond(['success' => false, 'error' => $targetError]);
+                break;
+            }
             $siteConfig = [
                 'selectors' => json_decode($site['selectors'] ?? '{}', true) ?: [],
                 'settings' => json_decode($site['settings'] ?? '{}', true) ?: [],
@@ -567,26 +590,40 @@ try {
                 $importUrl = $duplicate['action'] === 'draft' ? scraperDraftSourceUrl($url) : $url;
                 $importData = scraperImportDataFromResult($siteId, $importUrl, $result);
                 if ($duplicate['action'] === 'update' && !empty($duplicate['import_id'])) {
-                    updateScraperImport($pdo, (int)$duplicate['import_id'], $importData);
                     $importId = (int)$duplicate['import_id'];
                 } elseif ($duplicate['action'] === 'create' && $existingImport) {
-                    updateScraperImport($pdo, (int)$existingImport['id'], $importData);
                     $importId = (int)$existingImport['id'];
+                } else {
+                    $importId = 0;
+                }
+                if ($importId > 0) {
+                    if (!updateScraperImport($pdo, $importId, $importData)) {
+                        scraperApiRespond(['success' => false, 'error' => 'Aktarım kaydı güncellenemedi.']);
+                        break;
+                    }
                 } else {
                     $importId = createScraperImport($pdo, $importData);
                 }
                 $topicUrl = null;
+                $publishDefaults = scraperResolvePublishDefaults($pdo, $site, $mappingId > 0 ? $mappingId : null, $botSettings);
+                if ($duplicate['action'] === 'draft') {
+                    $publishDefaults['status'] = 'draft';
+                }
                 if (scraperBoolSetting($botSettings, 'bot_auto_publish', '0')) {
-                    $publishDefaults = scraperResolvePublishDefaults($pdo, $site, $mappingId > 0 ? $mappingId : null, $botSettings);
                     if ($publishDefaults['category_id'] > 0) {
-                        $publishedSlug = publishScraperImport($pdo, $importId, (int)$publishDefaults['category_id'], (string)$publishDefaults['status']);
+                        $publishedSlug = publishScraperImport($pdo, $importId, (int)$publishDefaults['category_id'], (string)$publishDefaults['status'], $failureMessage);
                         $topicUrl = $publishedSlug ? topicUrlBySlug($pdo, $publishedSlug) : null;
+                        if (!$publishedSlug) {
+                            scraperApiRespond(['success' => false, 'import_id' => $importId, 'error' => $failureMessage ?? 'Otomatik aktarım başarısız.']);
+                            break;
+                        }
                     }
                 }
                 // Frontend'in beklediği alan adlarıyla eşleştir
                 $scrapeData = [
                     'title' => $result['title'] ?? '',
                     'source_title' => $result['title'] ?? '',
+                    'source_published_at' => $result['source_published_at'] ?? null,
                     'translated_title' => $result['translated_title'] ?? '',
                     'author_topic' => $result['author_topic'] ?? '',
                     'topic_version' => $result['topic_version'] ?? '',
@@ -601,7 +638,7 @@ try {
                     'images_count' => $result['images_count'] ?? 0,
                     'detection_meta' => $result['detection_meta'] ?? ['author_topic' => false, 'topic_version' => false],
                     'translation_errors' => $result['translation_errors'] ?? [],
-                    'site_defaults' => $result['site_defaults'] ?? [],
+                    'site_defaults' => $publishDefaults + ($result['site_defaults'] ?? []),
                 ];
                 scraperApiRespond(['success' => true, 'import_id' => $importId, 'duplicate' => $duplicate['action'] !== 'create', 'warning' => $duplicate['warning'], 'topic_url' => $topicUrl, 'translation_errors' => $scrapeData['translation_errors'], 'data' => $scrapeData]);
             } else {
@@ -620,6 +657,10 @@ try {
             $site = getScraperSite($pdo, $siteId);
             if (!$site) {
                 scraperApiRespond(['success' => false, 'error' => 'Site bulunamadı.']);
+                break;
+            }
+            if ($targetError = scraperScanTargetError($pdo, $site, $mappingId)) {
+                scraperApiRespond(['success' => false, 'error' => $targetError]);
                 break;
             }
             
@@ -645,6 +686,7 @@ try {
                     'source_url' => $url,
                     'title' => $result['title'] ?? '',
                     'source_title' => $result['title'] ?? '',
+                    'source_published_at' => $result['source_published_at'] ?? null,
                     'translated_title' => $result['translated_title'] ?? '',
                     'author_topic' => $result['author_topic'] ?? '',
                     'topic_version' => $result['topic_version'] ?? '',
@@ -663,14 +705,20 @@ try {
                 ];
                 scraperApiRespond(['success' => true, 'duplicate' => $duplicate['action'] !== 'create', 'warning' => $duplicate['warning'], 'translation_errors' => $previewData['translation_errors'], 'data' => $previewData]);
             } else {
-                scraperApiRespond(['success' => false, 'error' => $result['error'] ?: 'Onizleme alinamadi.']);
+                scraperApiRespond(['success' => false, 'error' => $result['error'] ?: 'Önizleme alınamadı.']);
             }
             break;
 
         case 'scrape_batch':
             $siteId = (int)($_POST['site_id'] ?? 0);
             $mappingId = (int)($_POST['mapping_id'] ?? 0) ?: null;
-            $urls = json_decode($_POST['urls'] ?? '[]', true) ?: [];
+            $urls = json_decode($_POST['urls'] ?? '[]', true);
+            $urls = is_array($urls)
+                ? array_values(array_unique(array_filter(array_map(
+                    static fn (mixed $url): string => is_string($url) ? trim($url) : '',
+                    $urls
+                ))))
+                : [];
             if (!$siteId || empty($urls)) {
                 scraperApiRespond(['success' => false, 'error' => 'Site ve URL listesi gerekli.']);
                 break;
@@ -678,6 +726,10 @@ try {
             $site = getScraperSite($pdo, $siteId);
             if (!$site) {
                 scraperApiRespond(['success' => false, 'error' => 'Site bulunamadı.']);
+                break;
+            }
+            if ($targetError = scraperScanTargetError($pdo, $site, $mappingId)) {
+                scraperApiRespond(['success' => false, 'error' => $targetError]);
                 break;
             }
             $botSettings = getScraperBotSettings($pdo);
@@ -708,7 +760,7 @@ try {
             foreach ($urls as $url) {
                 // Timeout check
                 if (time() - $batchStartTime > $maxBatchDuration) {
-                    $warnings[] = ['url' => '', 'message' => "Timeout: İşlem kısaltıldı. {$processed}/" . count($urls) . " URL işlendi."];
+                    $warnings[] = ['url' => '', 'message' => "Zaman aşımı nedeniyle tarama durdu. {$processed}/" . count($urls) . " URL işlendi."];
                     break;
                 }
 
@@ -732,29 +784,39 @@ try {
                 }
 
                 $result = $engine->scrapeUrl($url, $siteConfig, $botSettings);
+                $itemError = null;
                 if ($result['success']) {
                     $result = scraperApplyTitlePrefixToResult($result, scraperResolveMappingTitlePrefix($pdo, (int)($mappingId ?? 0), $siteId));
                     $importUrl = $duplicate['action'] === 'draft' ? scraperDraftSourceUrl($url) : $url;
                     $importData = scraperImportDataFromResult($siteId, $importUrl, $result, $jobId);
                     if ($duplicate['action'] === 'update' && !empty($duplicate['import_id'])) {
-                        updateScraperImport($pdo, (int)$duplicate['import_id'], $importData);
                         $importId = (int)$duplicate['import_id'];
                     } elseif ($duplicate['action'] === 'create' && $existingImport) {
-                        updateScraperImport($pdo, (int)$existingImport['id'], $importData);
                         $importId = (int)$existingImport['id'];
+                    } else {
+                        $importId = 0;
+                    }
+                    if ($importId > 0) {
+                        if (!updateScraperImport($pdo, $importId, $importData)) {
+                            $itemError = 'Aktarım kaydı güncellenemedi.';
+                        }
                     } else {
                         $importId = createScraperImport($pdo, $importData);
                     }
-                    if ($autoPublish && $publishDefaults['category_id'] > 0) {
-                        publishScraperImport($pdo, $importId, (int)$publishDefaults['category_id'], (string)$publishDefaults['status']);
+                    if ($itemError === null && $autoPublish && $publishDefaults['category_id'] > 0) {
+                        $publishStatus = $duplicate['action'] === 'draft' ? 'draft' : (string) $publishDefaults['status'];
+                        if (!publishScraperImport($pdo, $importId, (int)$publishDefaults['category_id'], $publishStatus, $failureMessage)) {
+                            $itemError = $failureMessage ?? 'Otomatik aktarım başarısız.';
+                        }
                     }
+                } else {
+                    $itemError = $result['error'] ?: 'İçerik çekilemedi.';
+                }
+                if ($itemError === null) {
                     $imported++;
                 } else {
                     $failed++;
-                    $warnings[] = ['url' => $url, 'message' => $result['error']];
-                    if (!$continueOnError) {
-                        break;
-                    }
+                    $warnings[] = ['url' => $url, 'message' => $itemError];
                 }
                 updateScraperJob($pdo, $jobId, [
                     'processed_urls' => $processed,
@@ -762,6 +824,9 @@ try {
                     'imported_urls' => $imported,
                     'error_log' => implode("\n", array_map(static fn($w) => $w['url'] . ' - ' . $w['message'], $warnings)),
                 ]);
+                if ($itemError !== null && !$continueOnError) {
+                    break;
+                }
             }
             updateScraperJob($pdo, $jobId, ['status' => 'completed']);
             scraperApiRespond(['success' => true, 'job_id' => $jobId, 'processed' => $processed, 'failed' => $failed, 'imported' => $imported, 'skipped' => $skipped, 'warnings' => $warnings]);
@@ -783,7 +848,7 @@ try {
                 }
             }
             if (!$importId || !$categoryId) {
-                scraperApiRespond(['success' => false, 'error' => 'Import ID ve kategori gerekli.']);
+                scraperApiRespond(['success' => false, 'error' => 'Aktarım kaydı ve hedef kategori gerekli.']);
                 break;
             }
             
@@ -808,15 +873,19 @@ try {
                     $updateData['source_download_links'] = $_POST['download_links'];
                 }
                 if (!empty($updateData)) {
-                    updateScraperImport($pdo, $importId, $updateData);
+                    $updateData['status'] = 'preview';
+                    if (!updateScraperImport($pdo, $importId, $updateData)) {
+                        scraperApiRespond(['success' => false, 'error' => 'İçerik değişiklikleri kaydedilemedi.']);
+                        break;
+                    }
                 }
             }
 
-            $slug = publishScraperImport($pdo, $importId, $categoryId, $status);
+            $slug = publishScraperImport($pdo, $importId, $categoryId, $status, $failureMessage);
             if ($slug) {
-                scraperApiRespond(['success' => true, 'message' => 'İçerik yayınlandı.', 'topic_url' => topicUrlBySlug($pdo, $slug)]);
+                scraperApiRespond(['success' => true, 'message' => 'İçerik aktarıldı.', 'topic_url' => topicUrlBySlug($pdo, $slug)]);
             } else {
-                scraperApiRespond(['success' => false, 'error' => 'Yayınlama başarısız.']);
+                scraperApiRespond(['success' => false, 'error' => $failureMessage ?? 'Yayınlama başarısız.']);
             }
             break;
 
@@ -859,10 +928,33 @@ try {
             };
 
             $sourceUrl = trim((string)($data['source_url'] ?? ''));
+            if ($sourceUrl === '') {
+                scraperApiRespond(['success' => false, 'error' => 'Kaynak URL gerekli.']);
+                break;
+            }
+            $existingImport = getScraperImportBySource($pdo, $siteId, $sourceUrl);
+            $existingTopic = $existingImport ? getScraperImportTopic($pdo, $existingImport) : null;
+            $botSettings = getScraperBotSettings($pdo);
+            $duplicate = resolveScraperDuplicateImportAction($existingTopic ? $existingImport : null, (string) ($botSettings['bot_duplicate_strategy'] ?? 'skip'));
+            if ($duplicate['action'] === 'skip') {
+                scraperApiRespond([
+                    'success' => true,
+                    'skipped' => true,
+                    'message' => $duplicate['warning'],
+                    'topic_url' => topicUrlBySlug($pdo, (string) $existingTopic['slug']),
+                ]);
+                break;
+            }
+            if ($duplicate['action'] === 'draft') {
+                $sourceUrl = scraperDraftSourceUrl($sourceUrl);
+                $existingImport = null;
+                $status = 'draft';
+            }
             $importData = [
                 'bot_site_id' => $siteId,
                 'source_url' => $sourceUrl,
                 'source_title' => $data['title'] ?? '',
+                'source_published_at' => ScraperEngine::normalizeSourcePublishedAt($data['source_published_at'] ?? null),
                 'translated_title' => $data['translated_title'] ?? null,
                 'author_topic' => $data['author_topic'] ?? null,
                 'topic_version' => $data['topic_version'] ?? null,
@@ -875,20 +967,22 @@ try {
                 'images_count' => $data['images_count'] ?? 0,
             ];
 
-            $existingImport = $sourceUrl !== '' ? getScraperImportBySource($pdo, $siteId, $sourceUrl) : null;
             if ($existingImport) {
-                updateScraperImport($pdo, (int)$existingImport['id'], $importData);
                 $importId = (int)$existingImport['id'];
+                if (!updateScraperImport($pdo, $importId, $importData)) {
+                    scraperApiRespond(['success' => false, 'error' => 'İçerik değişiklikleri kaydedilemedi.']);
+                    break;
+                }
             } else {
                 $importId = createScraperImport($pdo, $importData);
             }
 
             if ($importId) {
-                $slug = publishScraperImport($pdo, $importId, $categoryId, $status);
+                $slug = publishScraperImport($pdo, $importId, $categoryId, $status, $failureMessage);
                 if ($slug) {
-                    scraperApiRespond(['success' => true, 'message' => 'İçerik yayınlandı.', 'topic_url' => topicUrlBySlug($pdo, $slug)]);
+                    scraperApiRespond(['success' => true, 'message' => 'İçerik aktarıldı.', 'topic_url' => topicUrlBySlug($pdo, $slug)]);
                 } else {
-                    scraperApiRespond(['success' => false, 'error' => 'Yayınlama başarısız.']);
+                    scraperApiRespond(['success' => false, 'error' => $failureMessage ?? 'Yayınlama başarısız.']);
                 }
             } else {
                 scraperApiRespond(['success' => false, 'error' => 'İçerik veritabanına kaydedilemedi.']);
@@ -897,8 +991,8 @@ try {
 
         case 'delete_import':
             $id = (int)($_POST['id'] ?? 0);
-            deleteScraperImport($pdo, $id);
-            scraperApiRespond(['success' => true, 'message' => 'İçerik silindi.']);
+            $deleted = deleteScraperImport($pdo, $id);
+            scraperApiRespond(['success' => $deleted, 'message' => $deleted ? 'Aktarım kaydı silindi.' : 'Aktarım kaydı silinemedi.']);
             break;
 
         case 'get_import':
@@ -939,7 +1033,7 @@ try {
             scraperApiRespond([
                 'success' => (bool)$html,
                 'length' => $html ? strlen($html) : 0,
-                'message' => $html ? 'Bağlantı başarılı (' . strlen($html) . ' byte)' : 'Bağlantı kurulamadı.',
+                'message' => $html ? 'Bağlantı başarılı (' . strlen($html) . ' bayt)' : 'Bağlantı kurulamadı.',
             ]);
             break;
 
@@ -952,7 +1046,7 @@ try {
             }
 
             if (!function_exists('curl_init')) {
-                scraperApiRespond(['success' => false, 'error' => 'Sunucuda cURL eklentisi aktif değil.']);
+                scraperApiRespond(['success' => false, 'error' => 'Sunucuda cURL uzantısı etkin değil.']);
                 break;
             }
 

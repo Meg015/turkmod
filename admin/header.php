@@ -125,6 +125,9 @@ $adminStyleBridge = $adminAccentColor !== ''
     <link rel="stylesheet" href="<?= asset_url('admin/assets/admin.css', $baseUri) ?>">
     <link rel="stylesheet" href="<?= asset_url('admin/assets/admin-foundation.css', $baseUri) ?>">
     <link rel="stylesheet" href="<?= asset_url('assets/bootstrap-icons.css', $baseUri) ?>">
+    <?php if (basename((string) $_SERVER['SCRIPT_NAME']) === 'scraper.php'): ?>
+    <link rel="stylesheet" href="<?= asset_url('admin/assets/scraper-mappings.css', $baseUri) ?>">
+    <?php endif; ?>
     <?php if ($isLogWorkspacePage): ?>
     <link rel="stylesheet" href="<?= asset_url('admin/assets/log-inspector.css', $baseUri) ?>">
     <script src="<?= asset_url('admin/assets/log-inspector.js', $baseUri) ?>" defer></script>
@@ -155,7 +158,7 @@ $adminStyleBridge = $adminAccentColor !== ''
     <script src="<?= asset_url('admin/assets/empty-state.js', $baseUri) ?>"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" integrity="sha384-JUh163oCRItcbPme8pYnROHQMC6fNKTBWtRG3I3I0erJkzNgL7uxKlNwcrcFKeqF" crossorigin="anonymous"></script>
 </head>
-<body<?= $isLogWorkspacePage ? ' class="admin-log-workspace-page"' : '' ?>>
+<body<?= $isLogWorkspacePage || !empty($notificationDrawerMode) ? ' class="' . ($isLogWorkspacePage ? 'admin-log-workspace-page ' : '') . (!empty($notificationDrawerMode) ? 'notification-editor-frame' : '') . '"' : '' ?>>
     <?= adminRenderEmptyStateTemplate() ?>
     <div id="admin-overlay" class="admin-overlay"></div>
     <div class="admin-shell ui-section">

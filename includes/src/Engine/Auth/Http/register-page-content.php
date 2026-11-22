@@ -129,6 +129,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if (function_exists('usersCreateWelcomeNotification')) {
                             usersCreateWelcomeNotification($pdo, $newUserId, $settings, $notificationsUrl);
                         }
+                        (new \App\Modules\Messages\Services\WelcomeMessageService())->send($pdo, $newUserId, $settings, $baseUri);
                         $emailVerificationEnabled = authEmailVerificationEnabled($settings);
                         $verificationEmailSent = false;
                         try {

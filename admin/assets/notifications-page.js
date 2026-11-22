@@ -401,10 +401,10 @@ function syncAccountEmailEditor(textarea) {
         return;
     }
     const editorHtml = textarea.quillInstance.root.innerHTML;
-    if (editorHtml === textarea.accountEmailInitialEditorHtml) {
-        return;
-    }
-    textarea.value = composeAccountEmailDocument(textarea.accountEmailDocumentTemplate || textarea.value, editorHtml);
+    const originalDocument = textarea.accountEmailDocumentTemplate ?? textarea.value;
+    textarea.value = editorHtml === textarea.accountEmailInitialEditorHtml
+        ? originalDocument
+        : composeAccountEmailDocument(originalDocument, editorHtml);
 }
 
 function initAccountEmailQuill(textarea) {
@@ -801,7 +801,7 @@ function initNotificationVariableControls() {
         form.addEventListener('submit', function (event) {
             const submitter = event.submitter || null;
             const action = submitter && submitter.name === 'action' ? String(submitter.value || '') : '';
-            if (['reset_template', 'delete_template', 'reset_admin_registration_site_template'].includes(action)) {
+            if (['reset_template', 'delete_template', 'reset_admin_registration_site_template', 'reset_content'].includes(action)) {
                 return;
             }
 
@@ -1150,7 +1150,7 @@ function initNotificationSubmissionState() {
     }
 
     document.querySelectorAll('form').forEach(function (form) {
-        if (!form.closest('.notification-template-page') || form.dataset.notificationSubmitStateBound === '1') {
+        if (!form.closest('.notification-template-page, .notification-control-center') || form.dataset.notificationSubmitStateBound === '1') {
             return;
         }
         form.dataset.notificationSubmitStateBound = '1';
@@ -1160,7 +1160,7 @@ function initNotificationSubmissionState() {
             }
             const submitter = event.submitter || null;
             const action = notificationSubmissionAction(form, submitter);
-            if (!/^(?:save_|send_.*(?:test|email)|send_site_test)/.test(action)) {
+            if (!/^(?:save_|test_content$|send_.*(?:test|email)|send_site_test)/.test(action)) {
                 return;
             }
 
@@ -1187,7 +1187,7 @@ function initNotificationSubmissionState() {
             });
             if (submitter && submitter.tagName === 'BUTTON') {
                 submitter.dataset.originalHtml = submitter.innerHTML;
-                const sending = action.includes('send_');
+                const sending = action.includes('send_') || action === 'test_content';
                 submitter.innerHTML = '<i class="bi bi-arrow-repeat"></i> ' + (sending ? 'Gönderiliyor...' : 'Kaydediliyor...');
                 submitter.setAttribute('aria-busy', 'true');
             }
@@ -1734,16 +1734,495 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
     schedulePreview();
 }
 
+function initNotificationSenderPicker() {
+    const picker = document.querySelector('[data-notification-sender-picker]');
+    if (!picker || picker.dataset.initialized === '1') return;
+    picker.dataset.initialized = '1';
+    const input = picker.querySelector('[data-sender-search]');
+    const selectedId = picker.querySelector('[data-sender-id]');
+    const results = picker.querySelector('[data-sender-results]');
+    const status = picker.querySelector('[data-sender-status]');
+    const form = picker.closest('form');
+    const enabled = form.querySelector('[name="notif_welcome_pm_enabled"]');
+    let timer;
+    let revision = 0;
+    let activeIndex = -1;
+    let options = [];
+
+    const close = function () {
+        results.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+        activeIndex = -1;
+    };
+    const choose = function (user) {
+        revision++;
+        clearTimeout(timer);
+        selectedId.value = String(user.id);
+        input.value = user.username;
+        input.setCustomValidity('');
+        status.textContent = 'Seçili hesap: ' + user.username;
+        close();
+        input.focus();
+        selectedId.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    const search = async function (query, requestRevision) {
+        status.textContent = 'Aranıyor…';
+        try {
+            const data = await window.adminFetchJson(picker.dataset.searchUrl + '?q=' + encodeURIComponent(query), { notifyError: false });
+            if (requestRevision !== revision || document.activeElement !== input) return;
+            options = Array.isArray(data.users) ? data.users : [];
+            results.replaceChildren();
+            options.forEach(function (user, index) {
+                const option = document.createElement('button');
+                option.type = 'button';
+                option.className = 'notification-sender-option';
+                option.id = 'welcomePmSenderOption' + index;
+                option.setAttribute('role', 'option');
+                option.setAttribute('aria-selected', 'false');
+                option.tabIndex = -1;
+                option.textContent = user.username;
+                option.addEventListener('mousedown', function (event) { event.preventDefault(); });
+                option.addEventListener('click', function () { choose(user); });
+                results.appendChild(option);
+            });
+            results.hidden = options.length === 0;
+            input.setAttribute('aria-expanded', options.length > 0 ? 'true' : 'false');
+            status.textContent = options.length ? 'Gönderen hesabı listeden seçin.' : 'Uygun kullanıcı bulunamadı.';
+        } catch (error) {
+            if (requestRevision !== revision || document.activeElement !== input) return;
+            close();
+            status.textContent = 'Arama yapılamadı. Lütfen tekrar deneyin.';
+        }
+    };
+    const scheduleSearch = function () {
+        clearTimeout(timer);
+        const currentRevision = ++revision;
+        close();
+        const query = input.value.trim();
+        if (Array.from(query).length < 2) {
+            status.textContent = 'Aramak için en az 2 harf yazın.';
+            return;
+        }
+        timer = setTimeout(function () { search(query, currentRevision); }, 250);
+    };
+    input.addEventListener('input', function () {
+        selectedId.value = '0';
+        input.setCustomValidity('');
+        scheduleSearch();
+    });
+    input.addEventListener('focus', function () {
+        if (Number(selectedId.value) <= 0) scheduleSearch();
+    });
+    input.addEventListener('blur', function () {
+        revision++;
+        clearTimeout(timer);
+        close();
+    });
+    input.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape' && !results.hidden) {
+            event.preventDefault();
+            event.stopPropagation();
+            revision++;
+            clearTimeout(timer);
+            close();
+        } else if (!results.hidden && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+            event.preventDefault();
+            activeIndex = activeIndex < 0
+                ? (event.key === 'ArrowDown' ? 0 : options.length - 1)
+                : (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+            Array.from(results.children).forEach(function (option, index) {
+                option.setAttribute('aria-selected', String(index === activeIndex));
+                if (index === activeIndex) {
+                    input.setAttribute('aria-activedescendant', option.id);
+                    option.scrollIntoView({ block: 'nearest' });
+                }
+            });
+        } else if (event.key === 'Enter' && !results.hidden) {
+            event.preventDefault();
+            if (activeIndex >= 0) choose(options[activeIndex]);
+        }
+    });
+    enabled?.addEventListener('change', function () { input.setCustomValidity(''); });
+    form.addEventListener('submit', function (event) {
+        if (event.submitter?.value === 'reset_content') return;
+        if ((enabled?.checked || picker.dataset.senderRequired === '1' || input.value.trim()) && Number(selectedId.value) <= 0) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            input.setCustomValidity('Gönderen hesabı arama sonuçlarından seçin.');
+            input.reportValidity();
+        }
+    }, true);
+}
+
+function initNotificationControlCenter(adminNotificationsPageData) {
+    const rules = document.querySelector('[data-notification-rules-form]');
+    if (rules) {
+        const rows = Array.from(rules.querySelectorAll('[data-rule-row]'));
+        const status = rules.querySelector('[data-rules-status]');
+        const labels = {site: 'site içi', email: 'e-posta', pm: 'özel mesaj'};
+        const summarize = function (row) {
+            const selected = Array.from(row.querySelectorAll('input[type="checkbox"]:checked')).map(function (input) {
+                return labels[input.name.match(/\[(site|email|pm)\]$/)?.[1]] || '';
+            }).filter(Boolean);
+            row.querySelector('[data-rule-row-summary]').textContent = selected.length ? '· ' + selected.join(' + ') : '· gönderim kapalı';
+        };
+        rows.forEach(summarize);
+        rules.addEventListener('change', function (event) {
+            const row = event.target.closest('[data-rule-row]');
+            if (row) summarize(row);
+            status.textContent = 'Kaydedilmemiş kanal değişiklikleri var.';
+        });
+        document.querySelector('[data-rule-search]')?.addEventListener('input', function (event) {
+            const query = event.target.value.trim().toLocaleLowerCase('tr-TR');
+            rows.forEach(function (row) { row.hidden = !row.dataset.ruleLabel.toLocaleLowerCase('tr-TR').includes(query); });
+            rules.querySelectorAll('[data-rule-group]').forEach(function (group) {
+                group.hidden = !Array.from(group.querySelectorAll('[data-rule-row]')).some(function (row) { return !row.hidden; });
+            });
+            rules.querySelector('[data-rule-empty]').hidden = rows.some(function (row) { return !row.hidden; });
+        });
+    }
+    const content = document.querySelector('[data-notification-content-form]');
+    if (!content) return;
+    const body = content.querySelector('[name="message"]');
+    const subject = content.querySelector('[name="subject"]');
+    const preview = content.querySelector('[data-content-preview]');
+    const previewPanel = preview.closest('[role="tabpanel"]');
+    const samples = Object.assign({username: 'Örnek Üye', recipient_name: 'Örnek Üye', site_name: 'Türk Mod'}, adminNotificationsPageData.templatePreviewPayloads?.__new || {}, adminNotificationsPageData.accountEmailPreviewPayload || {});
+    const render = function (value) {
+        return String(value || '').replace(/{{\s*([a-zA-Z0-9_]+)\s*}}/g, function (token, key) { return String(samples[key] ?? token); });
+    };
+    const updatePreview = function () {
+        if (previewPanel?.hidden) return;
+        syncAccountEmailEditor(body);
+        preview.replaceChildren();
+        if (subject && subject.value) {
+            const heading = document.createElement('strong');
+            heading.textContent = render(subject.value);
+            preview.appendChild(heading);
+        }
+        const value = render(body.value);
+        if (content.dataset.contentChannel === 'email' && /<[a-z][\s\S]*>/i.test(value)) {
+            const frame = document.createElement('iframe');
+            frame.setAttribute('sandbox', '');
+            frame.setAttribute('title', 'E-posta içeriği önizlemesi');
+            frame.setAttribute('referrerpolicy', 'no-referrer');
+            frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:"></head><body>' + value + '</body></html>';
+            preview.appendChild(frame);
+        } else {
+            const paragraph = document.createElement('p');
+            paragraph.textContent = value;
+            preview.appendChild(paragraph);
+        }
+    };
+    content.addEventListener('input', function (event) {
+        if (event.target.matches('[data-content-test-recipient]')) return;
+        updatePreview();
+    });
+    previewPanel?.addEventListener('notification-section-shown', updatePreview);
+    content.addEventListener('submit', function () { syncAccountEmailEditor(body); });
+    content.querySelectorAll('[data-content-token]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const token = button.dataset.contentToken;
+            if (body.quillInstance) {
+                const range = body.quillInstance.getSelection(true);
+                body.quillInstance.insertText(range?.index ?? body.quillInstance.getLength() - 1, token, 'user');
+                syncAccountEmailEditor(body);
+            } else {
+                body.setRangeText(token, body.selectionStart, body.selectionEnd, 'end');
+                body.focus();
+            }
+            body.dispatchEvent(new Event('input', {bubbles: true}));
+        });
+    });
+    updatePreview();
+    initNotificationContentDraft(content, body);
+    initNotificationContentTest(content, body);
+}
+
+function initNotificationContentDraft(form, body) {
+    const drawer = Boolean(form.querySelector('.notification-editor-tabs'));
+    const status = form.querySelector('[data-content-status]');
+    const senderSearch = form.querySelector('[data-sender-search]');
+    const discard = form.querySelector('[data-content-discard-draft]');
+    // The parent keeps drafts alive when this iframe changes channel or closes.
+    const drafts = drawer ? window.frameElement?.notificationContentDrafts : null;
+    // The form's controls are named "action", so read the endpoint attribute directly.
+    const endpoint = new URL(form.getAttribute('action'), document.baseURI).href;
+    const editableFields = new Set(['subject', 'message', 'link', 'preview', 'action_label', 'sender_name', 'sender_id']);
+    const snapshot = function (fields = new FormData(form)) {
+        return JSON.stringify([
+            Array.from(fields).filter(function ([name]) { return editableFields.has(name); }),
+            senderSearch?.value || ''
+        ]);
+    };
+    let saved = snapshot();
+    const showStatus = function (message, state = '') {
+        status.textContent = message;
+        status.dataset.state = state;
+    };
+    const updateDirty = function () {
+        const current = snapshot();
+        const dirty = current !== saved;
+        if (dirty) drafts?.set(endpoint, {saved, current});
+        else drafts?.delete(endpoint);
+        if (discard) discard.hidden = !dirty;
+        return dirty;
+    };
+    const restore = function (value) {
+        const [fields, senderName] = JSON.parse(value);
+        for (const [name, text] of fields) {
+            const field = form.elements.namedItem(name);
+            if (field === body && body.matches('.account-email-body')) setAccountEmailEditorValue(body, text);
+            else if (field) field.value = text;
+        }
+        if (senderSearch) {
+            senderSearch.value = senderName;
+            senderSearch.setCustomValidity('');
+            const selected = Number(form.elements.namedItem('sender_id')?.value) > 0;
+            form.querySelector('[data-sender-status]').textContent = selected
+                ? 'Seçili hesap: ' + senderName
+                : 'Gönderen hesabını arayıp seçin.';
+        }
+        body.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    const draftNotice = 'Kaydedilmemiş içerik değişiklikleri var.';
+    form.addEventListener('input', function (event) {
+        if (event.target.name === 'test_recipient') return;
+        syncAccountEmailEditor(body);
+        const dirty = updateDirty();
+        if (form.dataset.editorSaving !== '1') showStatus(dirty ? draftNotice : '');
+    });
+    if (!drawer) return;
+
+    const storedDraft = drafts?.get(endpoint);
+    if (storedDraft?.saved === saved) restore(storedDraft.current);
+    else drafts?.delete(endpoint);
+    discard?.addEventListener('click', function () {
+        restore(saved);
+        showStatus('Taslak silindi.');
+        form.querySelector('button[value="save_content"]')?.focus();
+    });
+    form.closest('.notification-control-center')?.querySelector('.notification-content-tabs')?.addEventListener('click', function (event) {
+        const link = event.target.closest('a');
+        if (!link || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        if (link.getAttribute('aria-current') === 'page' || form.dataset.editorSaving === '1') event.preventDefault();
+    });
+    form.addEventListener('submit', async function (event) {
+        if (event.defaultPrevented) return;
+        const action = notificationSubmissionAction(form, event.submitter);
+        const resetting = action === 'reset_content';
+        if ((!resetting && action !== 'save_content') || typeof window.adminFetchJson !== 'function') return;
+        event.preventDefault();
+        if (form.dataset.editorSaving === '1') return;
+        syncAccountEmailEditor(body);
+        const payload = new FormData(form);
+        const submitted = snapshot(payload);
+        payload.set('action', action);
+        const buttons = Array.from(form.querySelectorAll('[type="submit"]:enabled'));
+        form.dataset.editorSaving = '1';
+        buttons.forEach(function (button) { button.disabled = true; });
+        if (discard) discard.disabled = true;
+        showStatus(resetting ? 'Varsayılan içerik yükleniyor…' : 'İçerik kaydediliyor…');
+        try {
+            const result = await window.adminFetchJson(endpoint, {method: 'POST', body: payload, notifyError: false});
+            if (resetting) {
+                drafts?.delete(endpoint);
+                window.location.reload();
+                return;
+            }
+            saved = submitted;
+            const message = result.message || 'Bildirim içeriği kaydedildi.';
+            showStatus(updateDirty() ? message + ' ' + draftNotice : message);
+        } catch (error) {
+            showStatus(error.message || (resetting ? 'Varsayılan içerik yüklenemedi.' : 'Bildirim içeriği kaydedilemedi.'), 'error');
+        } finally {
+            delete form.dataset.editorSaving;
+            buttons.forEach(function (button) { button.disabled = false; });
+            if (discard) discard.disabled = false;
+        }
+    });
+}
+
+function initNotificationContentTest(form, body) {
+    const button = form.querySelector('[data-content-test]');
+    if (!button) return;
+    const recipient = form.querySelector('[data-content-test-recipient]');
+    const feedback = form.querySelector('[data-content-test-feedback]');
+    const emailCheck = document.createElement('input');
+    emailCheck.type = 'email';
+    emailCheck.required = true;
+    const showFeedback = function (message, state) {
+        feedback.textContent = message;
+        feedback.dataset.state = state;
+    };
+    recipient?.addEventListener('input', function () {
+        recipient.removeAttribute('aria-invalid');
+        if (!button.disabled) showFeedback('', '');
+    });
+    button.addEventListener('click', async function () {
+        if (recipient) {
+            emailCheck.value = recipient.value.trim();
+            if (!emailCheck.validity.valid) {
+                showFeedback('Geçerli bir e-posta adresi girin.', 'error');
+                recipient.setAttribute('aria-invalid', 'true');
+                recipient.focus();
+                return;
+            }
+        }
+        if (!form.reportValidity()) return;
+        syncAccountEmailEditor(body);
+        if (renderNotificationVariableStatus(form).unknown.length) {
+            form.querySelector('[data-variable-status]').focus();
+            return;
+        }
+        const payload = new FormData(form);
+        payload.set('action', 'test_content');
+        button.disabled = true;
+        showFeedback('Test gönderiliyor…', '');
+        try {
+            const result = await window.adminFetchJson(form.getAttribute('action'), {method: 'POST', body: payload, notifyError: false});
+            showFeedback(result.message, 'success');
+        } catch (error) {
+            showFeedback(error.message || 'Test gönderilemedi.', 'error');
+        } finally {
+            button.disabled = false;
+        }
+    });
+}
+
 function initNotificationsPage() {
     const adminNotificationsPageData = getAdminNotificationsPageData();
+    initNotificationEditorDrawer(adminNotificationsPageData);
+    document.querySelectorAll('[data-notification-tablist]').forEach(initNotificationSectionTabs);
+    initSiteBroadcastPreview();
     initNotificationComposerTemplates(adminNotificationsPageData);
     initNotificationTemplatePreviews(adminNotificationsPageData);
     initAccountEmailTemplates(adminNotificationsPageData);
     initAdminEmailTemplates(adminNotificationsPageData);
     initNotificationVariableControls();
     initNotificationStatusUi();
+    initNotificationSenderPicker();
+    initNotificationControlCenter(adminNotificationsPageData);
     initNotificationSubmissionState();
     initBulkEmailCampaigns(adminNotificationsPageData);
+}
+
+function initNotificationSectionTabs(list) {
+    const form = list.closest('form');
+    const tabs = Array.from(list.querySelectorAll('[role="tab"]'));
+    const panels = tabs.map(function (tab) { return document.getElementById(tab.getAttribute('aria-controls')); });
+    if (!form || !tabs.length || panels.some(function (panel) { return !form.contains(panel); })) return;
+    if (list.dataset.initialized === '1') return;
+    list.dataset.initialized = '1';
+    const activate = function (index, focus) {
+        tabs.forEach(function (tab, position) {
+            const active = position === index;
+            tab.classList.toggle('is-active', active);
+            tab.setAttribute('aria-selected', String(active));
+            tab.tabIndex = active ? 0 : -1;
+            panels[position].hidden = !active;
+        });
+        if (focus) tabs[index].focus();
+        panels[index].dispatchEvent(new Event('notification-section-shown'));
+    };
+    const selected = tabs.findIndex(function (tab) { return tab.getAttribute('aria-selected') === 'true'; });
+    activate(Math.max(0, selected), false);
+    list.hidden = false;
+    tabs.forEach(function (tab, index) {
+        tab.addEventListener('click', function () { activate(index, false); });
+        tab.addEventListener('keydown', function (event) {
+            let next;
+            if (['ArrowRight', 'ArrowDown'].includes(event.key)) next = (index + 1) % tabs.length;
+            if (['ArrowLeft', 'ArrowUp'].includes(event.key)) next = (index + tabs.length - 1) % tabs.length;
+            if (event.key === 'Home') next = 0;
+            if (event.key === 'End') next = tabs.length - 1;
+            if (next !== undefined) { event.preventDefault(); activate(next, true); }
+        });
+    });
+    form.addEventListener('invalid', function (event) {
+        // Native validation reports the first invalid control, which must be visible.
+        if (event.target !== form.querySelector(':is(input, select, textarea):invalid')) return;
+        const index = panels.findIndex(function (panel) { return panel.hidden && panel.contains(event.target); });
+        if (index !== -1) activate(index, false);
+    }, true);
+}
+
+function initSiteBroadcastPreview() {
+    const form = document.querySelector('[data-site-broadcast-form]');
+    if (!form) return;
+    const target = form.elements.namedItem('target_user_id');
+    const audience = document.querySelector('[data-site-audience]');
+    const update = function () {
+        const value = function (name) { return form.querySelector('[name="' + name + '"]')?.value.trim() || ''; };
+        const userId = target.value.replace(/^0+/, '');
+        const recipient = userId ? 'Kullanıcı #' + userId : 'Tüm kullanıcılar';
+        form.querySelector('[data-site-preview-recipient]').textContent = target.validity.valid ? recipient : 'Geçersiz kullanıcı ID';
+        audience.textContent = target.validity.valid ? recipient + ' · site içi bildirim merkezinde görünür' : 'Geçerli bir kullanıcı ID girin.';
+        form.querySelector('[data-site-preview-title]').textContent = value('title') || 'Bildirim başlığı';
+        form.querySelector('[data-site-preview-message]').textContent = value('message') || 'İçeriği yazdığınızda bildirim burada görünür.';
+        const link = form.querySelector('[data-site-preview-link]');
+        link.textContent = value('link');
+        link.hidden = !link.textContent;
+    };
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
+}
+
+function initNotificationEditorDrawer(pageData) {
+    if (pageData.editorDrawer) {
+        return;
+    }
+    const modal = document.getElementById('notificationEditorDrawer');
+    if (!modal || typeof modal.showModal !== 'function' || modal.dataset.initialized === '1') return;
+    modal.dataset.initialized = '1';
+    const frame = modal.querySelector('[data-editor-drawer-frame]');
+    frame.notificationContentDrafts = new Map();
+    const loading = modal.querySelector('[data-editor-drawer-loading]');
+    let trigger = null;
+    modal.addEventListener('close', function () {
+        if (modal.open) return;
+        frame.removeAttribute('src');
+        if (trigger?.isConnected) trigger.focus({preventScroll: true});
+    });
+    const requestClose = function () {
+        const form = frame.contentDocument?.querySelector('[data-notification-content-form]');
+        if (form?.dataset.editorSaving === '1') return false;
+        modal.close();
+        return true;
+    };
+    modal.querySelector('[data-editor-drawer-close]').addEventListener('click', requestClose);
+    modal.addEventListener('click', function (event) { if (event.target === modal) requestClose(); });
+    modal.addEventListener('cancel', function (event) {
+        event.preventDefault();
+        requestClose();
+    });
+    frame.addEventListener('load', function () {
+        if (!modal.open) return;
+        loading.hidden = true;
+        // Escape events inside an iframe do not bubble to its containing dialog.
+        frame.contentDocument?.addEventListener('keydown', function (event) {
+            if (event.key === 'Escape' && !event.defaultPrevented && modal.open) {
+                event.preventDefault();
+                if (!requestClose()) event.target.focus?.({preventScroll: true});
+            }
+        });
+    });
+    document.addEventListener('click', function (event) {
+        const link = event.target.closest('.notification-rule-edit');
+        if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+        const url = new URL(link.href, window.location.href);
+        if (url.origin !== window.location.origin || url.searchParams.get('tab') !== 'content') return;
+        event.preventDefault();
+        trigger = link;
+        const title = link.closest('[data-rule-row]')?.querySelector('strong')?.textContent || 'İçeriği düzenle';
+        modal.querySelector('#notificationEditorDrawerTitle').textContent = title;
+        url.searchParams.set('drawer', '1');
+        loading.hidden = false;
+        frame.src = url.toString();
+        modal.showModal();
+    });
 }
 
 window.adminPage.register('notifications', initNotificationsPage, {

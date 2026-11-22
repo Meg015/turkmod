@@ -8,52 +8,47 @@ require_once __DIR__ . '/../includes/src/Engine/AdminAudit/Support/helpers.php';
 $pageTitle = 'Dashboard';
 adminRequirePermission('dashboard.view', 'Dashboard goruntulemek icin gerekli izin hesabiniza tanimlanmamis.');
 
-$stats = ['pending' => 0, 'published' => 0, 'categories' => 0, 'reports' => 0, 'comments' => 0];
-$seoQuality = ['total_issues' => 0, 'missing_meta_description' => 0, 'missing_primary_media' => 0];
-$moderationQuality = ['pending' => 0, 'rejected' => 0, 'revision' => 0];
-$downloadQuality = ['unchecked' => 0, 'ok' => 0, 'broken' => 0, 'warning' => 0];
-$opsQuality = ['error_events' => 0, 'critical_admin_actions' => 0, 'today_activity' => 0];
+$stats = ['pending' => null, 'published' => null, 'categories' => null, 'reports' => null, 'comments' => null];
+$attention = ['topic_reports' => null, 'user_reports' => null, 'ban_appeals' => null, 'pending_topics' => null];
 $recentComments = [];
+$recentCommentsLoaded = false;
 
 // Kullanıcı özeti
-$userStats = ['total' => 0, 'active' => 0, 'banned' => 0, 'new_this_month' => 0];
+$userStats = ['total' => null, 'active' => null, 'banned' => null];
 
 if ($pdo) {
     try {
         $stats['pending'] = (int) $pdo->query("SELECT COUNT(*) FROM topics WHERE status = 'draft' AND deleted_at IS NULL")->fetchColumn();
+        $attention['pending_topics'] = $stats['pending'];
         $stats['published'] = (int) $pdo->query("SELECT COUNT(*) FROM topics WHERE status IN ('published', 'approved') AND deleted_at IS NULL")->fetchColumn();
         $stats['categories'] = (int) $pdo->query("SELECT COUNT(*) FROM categories WHERE status = 'active'")->fetchColumn();
         $stats['comments'] = (int) $pdo->query("SELECT COUNT(*) FROM comments WHERE deleted_at IS NULL")->fetchColumn();
-        // Moderasyon kuyruğu sayıları (her biri ayrı — birleşik "Dikkat Bekleyenler" kutusu için)
-        $attention = [
-            'topic_reports' => 0,
-            'user_reports'  => 0,
-            'ban_appeals'   => 0,
-            'pending_topics' => 0,
-        ];
-        // Konu raporları: doğru tablo topic_reports (eski kod yanlışlıkla 'reports' tablosunu sorguluyordu)
         try {
             $attention['topic_reports'] = (int) $pdo->query("SELECT COUNT(*) FROM topic_reports WHERE status IN ('open','reviewing')")->fetchColumn();
-        } catch (Throwable $e) { /* tablo yoksa 0 kalsın */ }
+        } catch (Throwable $e) {
+            error_log('Dashboard topic report count error: ' . $e->getMessage());
+        }
         try {
             $attention['user_reports'] = function_exists('getOpenUserReportCount')
                 ? getOpenUserReportCount($pdo)
                 : (int) $pdo->query("SELECT COUNT(*) FROM user_reports WHERE status IN ('open','reviewing')")->fetchColumn();
-        } catch (Throwable $e) { /* yoksa 0 */ }
-        if (function_exists('usersGetBanAppealStats')) {
+        } catch (Throwable $e) {
+            error_log('Dashboard user report count error: ' . $e->getMessage());
+        }
+        try {
             $appealStats = usersGetBanAppealStats($pdo);
             $attention['ban_appeals'] = (int) ($appealStats['open'] ?? 0) + (int) ($appealStats['reviewing'] ?? 0);
+        } catch (Throwable $e) {
+            error_log('Dashboard ban appeal count error: ' . $e->getMessage());
         }
-        $stats['reports'] = $attention['topic_reports'] + $attention['user_reports'];
+        if ($attention['topic_reports'] !== null && $attention['user_reports'] !== null) {
+            $stats['reports'] = $attention['topic_reports'] + $attention['user_reports'];
+        }
+    } catch (Throwable $e) {
+        error_log('Admin dashboard stats error: ' . $e->getMessage());
+    }
 
-        $seoQuality = adminQualitySeoSummary($pdo);
-        $moderationQuality = adminQualityModerationSummary($pdo);
-        $downloadQuality = adminQualityDownloadSummary($pdo);
-        $opsQuality = adminQualityObservabilitySummary($pdo);
-
-        $attention['pending_topics'] = (int) ($moderationQuality['pending'] ?? $stats['pending']);
-        $attentionTotal = array_sum($attention);
-
+    try {
         $recentCommentsStmt = $pdo->query(
             "SELECT c.id, c.body, c.status, c.created_at, c.topic_id,
                     u.username AS author_name, u.avatar AS author_avatar,
@@ -66,17 +61,18 @@ if ($pdo) {
              LIMIT 6"
         );
         $recentComments = $recentCommentsStmt ? ($recentCommentsStmt->fetchAll() ?: []) : [];
+        $recentCommentsLoaded = $recentCommentsStmt !== false;
+    } catch (Throwable $e) {
+        error_log('Dashboard recent comments error: ' . $e->getMessage());
+    }
 
-
-
-        // Kullanıcı istatistikleri
-        $userStats['total']  = (int) $pdo->query("SELECT COUNT(*) FROM users")->fetchColumn();
-        $userStats['active'] = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE is_banned = 0 AND (status IS NULL OR status = 'active')")->fetchColumn();
+    try {
+        $userStats['total']  = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL")->fetchColumn();
+        $userStats['active'] = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE deleted_at IS NULL AND status = 'active' AND COALESCE(is_banned, 0) = 0")->fetchColumn();
         $userStats['banned'] = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE is_banned = 1")->fetchColumn();
-        $userStats['new_this_month'] = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')")->fetchColumn();
 
     } catch (Throwable $e) {
-        error_log('Admin dashboard stats error: ' . $e->getMessage());
+        error_log('Dashboard user stats error: ' . $e->getMessage());
     }
 }
 
@@ -102,27 +98,24 @@ function dashboardActivityIcon(string $action): array
 require_once __DIR__ . '/header.php';
 ?>
 
-
+<?php $formatDashboardCount = static fn (?int $value): string => $value === null ? '—' : number_format($value, 0, ',', '.'); ?>
+<div class="dashboard-page">
 <?= adminRenderPageHero('bi-speedometer2', 'Yönetim paneli', $pageTitle, 'İçerikleri, kullanıcıları ve bekleyen işleri tek ekrandan takip edin.') ?>
 
 <?= adminRenderStatCards([
-    ['href' => $baseUri . '/admin/topics.php?status=published', 'tone' => 'success', 'icon' => 'bi-check-circle-fill', 'label' => 'Yayındaki Konular', 'value' => number_format($stats['published'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Canlı', 'change_icon' => 'bi-arrow-up', 'change_class' => 'positive'],
-    ['href' => $baseUri . '/admin/topics.php?status=draft', 'tone' => 'warning', 'icon' => 'bi-clock-history', 'label' => 'Taslak Konular', 'value' => number_format($stats['pending'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Taslak', 'change_icon' => 'bi-dash', 'change_class' => 'neutral'],
-    ['href' => $baseUri . '/admin/categories.php', 'tone' => 'info', 'icon' => 'bi-diagram-3-fill', 'label' => 'Kategoriler', 'value' => number_format($stats['categories'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Aktif', 'change_icon' => 'bi-arrow-up', 'change_class' => 'positive'],
-    ['href' => $baseUri . '/admin/complaints-reports.php', 'tone' => 'danger', 'icon' => 'bi-exclamation-triangle-fill', 'label' => 'Raporlar', 'value' => number_format($stats['reports'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Açık', 'change_icon' => $stats['reports'] > 0 ? 'bi-arrow-up' : 'bi-dash', 'change_class' => $stats['reports'] > 0 ? 'negative' : 'neutral'],
+    ['href' => $baseUri . '/admin/topics.php?status=published', 'tone' => 'success', 'icon' => 'bi-check-circle-fill', 'label' => 'Yayındaki Konular', 'value' => $formatDashboardCount($stats['published']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Canlı', 'change_icon' => 'bi-arrow-up', 'change_class' => 'positive'],
+    ['href' => $baseUri . '/admin/topics.php?status=draft', 'tone' => 'warning', 'icon' => 'bi-clock-history', 'label' => 'Taslak Konular', 'value' => $formatDashboardCount($stats['pending']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Taslak', 'change_icon' => 'bi-dash', 'change_class' => 'neutral'],
+    ['href' => $baseUri . '/admin/categories.php', 'tone' => 'info', 'icon' => 'bi-diagram-3-fill', 'label' => 'Kategoriler', 'value' => $formatDashboardCount($stats['categories']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Aktif', 'change_icon' => 'bi-arrow-up', 'change_class' => 'positive'],
+    ['href' => $baseUri . '/admin/complaints-reports.php?tab=topics&status=active', 'tone' => 'danger', 'icon' => 'bi-exclamation-triangle-fill', 'label' => 'Raporlar', 'value' => $formatDashboardCount($stats['reports']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Açık / incelenen', 'change_icon' => $stats['reports'] > 0 ? 'bi-arrow-up' : 'bi-dash', 'change_class' => $stats['reports'] > 0 ? 'negative' : 'neutral'],
 ], ['class' => 'dashboard-topic-summary', 'aria_label' => 'Dashboard konu özeti']) ?>
 
 
-<?php
-$attentionTotal = $attentionTotal ?? 0;
-?>
-
 <!-- Kullanıcı İstatistikleri -->
 <?= adminRenderStatCards([
-    ['href' => $baseUri . '/admin/users.php', 'tone' => 'info', 'icon' => 'bi-people-fill', 'label' => 'Toplam Üye', 'value' => number_format($userStats['total'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Kayıtlı', 'change_icon' => 'bi-person', 'change_class' => 'neutral'],
-    ['href' => $baseUri . '/admin/users.php', 'tone' => 'success', 'icon' => 'bi-person-check-fill', 'label' => 'Aktif Üye', 'value' => number_format($userStats['active'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Aktif', 'change_icon' => 'bi-check-circle', 'change_class' => 'positive'],
-    ['href' => $baseUri . '/admin/users.php', 'tone' => 'danger', 'icon' => 'bi-person-slash', 'label' => 'Banlı Üye', 'value' => number_format($userStats['banned'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Banlı', 'change_icon' => 'bi-slash-circle', 'change_class' => $userStats['banned'] > 0 ? 'negative' : 'neutral'],
-    ['href' => $baseUri . '/admin/comments-manager.php', 'tone' => 'warning', 'icon' => 'bi-chat-square-text-fill', 'label' => 'Toplam Yorum', 'value' => number_format($stats['comments'], 0, ',', '.'), 'class' => 'ui-admin-link-plain', 'change_label' => 'Yorumlar', 'change_icon' => 'bi-chat-dots', 'change_class' => 'neutral'],
+    ['href' => $baseUri . '/admin/users.php', 'tone' => 'info', 'icon' => 'bi-people-fill', 'label' => 'Toplam Üye', 'value' => $formatDashboardCount($userStats['total']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Kayıtlı', 'change_icon' => 'bi-person', 'change_class' => 'neutral'],
+    ['href' => $baseUri . '/admin/users.php?tab=users&status=active', 'tone' => 'success', 'icon' => 'bi-person-check-fill', 'label' => 'Aktif Üye', 'value' => $formatDashboardCount($userStats['active']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Aktif', 'change_icon' => 'bi-check-circle', 'change_class' => 'positive'],
+    ['href' => $baseUri . '/admin/users.php?tab=moderation&moderation=banned', 'tone' => 'danger', 'icon' => 'bi-person-slash', 'label' => 'Banlı Üye', 'value' => $formatDashboardCount($userStats['banned']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Banlı', 'change_icon' => 'bi-slash-circle', 'change_class' => $userStats['banned'] > 0 ? 'negative' : 'neutral'],
+    ['href' => $baseUri . '/admin/comments-manager.php', 'tone' => 'warning', 'icon' => 'bi-chat-square-text-fill', 'label' => 'Toplam Yorum', 'value' => $formatDashboardCount($stats['comments']), 'class' => 'ui-admin-link-plain', 'change_label' => 'Yorumlar', 'change_icon' => 'bi-chat-dots', 'change_class' => 'neutral'],
 ], [
     'base_class' => 'ui-admin-stat-grid ui-admin-stat-grid-compact ui-grid admin-ui-stat-grid',
     'class' => 'dashboard-user-summary',
@@ -132,13 +125,13 @@ $attentionTotal = $attentionTotal ?? 0;
 <!-- Dikkat Bekleyenler: tüm moderasyon kuyruklarının tek birleşik özeti -->
 <?php
 $attentionQueues = [
-    ['key' => 'topic_reports',  'label' => 'Konu Raporları',       'desc' => 'açık/incelenen rapor', 'icon' => 'bi-flag',                'href' => $baseUri . '/admin/complaints-reports.php?tab=topics&status=open'],
-    ['key' => 'user_reports',   'label' => 'Kullanıcı Şikayetleri', 'desc' => 'açık/incelenen şikayet','icon' => 'bi-person-exclamation',  'href' => $baseUri . '/admin/complaints-reports.php?tab=users&status=open'],
+    ['key' => 'topic_reports',  'label' => 'Konu Raporları',       'desc' => 'açık/incelenen rapor', 'icon' => 'bi-flag',                'href' => $baseUri . '/admin/complaints-reports.php?tab=topics&status=active'],
+    ['key' => 'user_reports',   'label' => 'Kullanıcı Şikayetleri', 'desc' => 'açık/incelenen şikayet','icon' => 'bi-person-exclamation',  'href' => $baseUri . '/admin/complaints-reports.php?tab=users&status=active'],
     ['key' => 'ban_appeals',    'label' => 'Ban İtirazları',        'desc' => 'bekleyen itiraz',      'icon' => 'bi-megaphone',           'href' => $baseUri . '/admin/users.php?tab=appeals'],
     ['key' => 'pending_topics', 'label' => 'Taslak Konular',        'desc' => 'taslakta',             'icon' => 'bi-files',               'href' => $baseUri . '/admin/topics.php?status=draft'],
 ];
-$attention = $attention ?? [];
-$attentionTotal = $attentionTotal ?? 0;
+$attentionTotal = array_sum($attention);
+$attentionIncomplete = in_array(null, $attention, true);
 ?>
 <?= adminRenderPanelOpen([
     'tag' => 'div',
@@ -148,7 +141,15 @@ $attentionTotal = $attentionTotal ?? 0;
     'actions_html' => $attentionTotal > 0 ? '<span class="ui-admin-attention-badge">' . number_format($attentionTotal, 0, ',', '.') . '</span>' : '',
     'body_class' => 'ui-admin-card-flush',
 ]) ?>
-        <?php if ($attentionTotal === 0): ?>
+        <?php if ($attentionIncomplete): ?>
+            <div class="quick-action-item">
+                <div class="quick-action-icon"><i class="bi bi-exclamation-circle" aria-hidden="true"></i></div>
+                <div class="quick-action-content">
+                    <span class="quick-action-title">Bazı kuyruklar yüklenemedi</span>
+                    <span class="quick-action-desc">Gösterilen sayaçlar eksik olabilir.</span>
+                </div>
+            </div>
+        <?php elseif ($attentionTotal === 0): ?>
             <div class="quick-action-item">
                 <div class="quick-action-icon"><i class="bi bi-check2-circle"></i></div>
                 <div class="quick-action-content">
@@ -156,10 +157,11 @@ $attentionTotal = $attentionTotal ?? 0;
                     <span class="quick-action-desc">Bekleyen moderasyon işi yok.</span>
                 </div>
             </div>
-        <?php else: ?>
+        <?php endif; ?>
+        <?php if ($attentionTotal > 0): ?>
             <?php foreach ($attentionQueues as $q): $n = (int) ($attention[$q['key']] ?? 0); ?>
                 <?php if ($n > 0): ?>
-                    <a href="<?= $q['href'] ?>" class="quick-action-item">
+                    <a href="<?= htmlspecialchars($q['href']) ?>" class="quick-action-item">
                         <div class="quick-action-icon"><i class="bi <?= $q['icon'] ?>"></i></div>
                         <div class="quick-action-content">
                             <span class="quick-action-title"><?= htmlspecialchars($q['label']) ?></span>
@@ -196,7 +198,7 @@ $attentionTotal = $attentionTotal ?? 0;
                 </div>
                 <i class="bi bi-chevron-right"></i>
             </a>
-            <a href="<?= $baseUri ?>/admin/notifications.php?tab=email" class="quick-action-item">
+            <a href="<?= $baseUri ?>/admin/system-health.php?tab=queues" class="quick-action-item">
                 <div class="quick-action-icon"><i class="bi bi-envelope-paper"></i></div>
                 <div class="quick-action-content">
                     <span class="quick-action-title">E-posta Kuyruğu</span>
@@ -227,9 +229,11 @@ $attentionTotal = $attentionTotal ?? 0;
         'icon' => 'bi-chat-left-text',
         'title' => 'Son Yorumlar',
         'body_class' => 'ui-admin-card-flush',
-        'header_right_html' => '<a href="' . $baseUri . '/admin/comments-manager.php" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-ghost">Tümünü Gör <i class="bi bi-arrow-right"></i></a>',
+        'actions_html' => '<a href="' . htmlspecialchars($baseUri . '/admin/comments-manager.php') . '" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-ghost"><span>Tümünü Gör</span> <i class="bi bi-arrow-right" aria-hidden="true"></i></a>',
     ]) ?>
-            <?php if (empty($recentComments)): ?>
+            <?php if (!$recentCommentsLoaded): ?>
+                <?= adminRenderEmptyState(['size' => 'compact', 'icon' => 'bi-exclamation-circle', 'title' => 'Yorumlar yüklenemedi', 'description' => 'Son yorumlar şu anda gösterilemiyor.']) ?>
+            <?php elseif (empty($recentComments)): ?>
                 <?= adminRenderEmptyState(['size' => 'compact', 'icon' => 'bi-chat-dots', 'title' => 'Henüz yorum yok', 'description' => 'Kullanıcıların yaptığı son yorumlar burada görünür.']) ?>
             <?php else: ?>
                 <?php foreach ($recentComments as $comment): ?>
@@ -278,6 +282,7 @@ $attentionTotal = $attentionTotal ?? 0;
                 <?php endforeach; ?>
             <?php endif; ?>
     <?= adminRenderPanelClose('div') ?>
+</div>
 </div>
 
 <?php require_once __DIR__ . '/footer.php'; ?>

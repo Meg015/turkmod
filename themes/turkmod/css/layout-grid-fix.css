@@ -47,3 +47,79 @@ html[data-public-theme="turkmod"] .ui-theme-topic-detail .topic-detail-content p
 html[data-public-theme="turkmod"] .ui-theme-topic-detail .topic-content p {
   margin-block: 0 !important;
 }
+
+/* Simulation artwork in the outer gutters of the public container. */
+@media screen and (min-width: 1600px) and (forced-colors: none) {
+  html[data-public-theme="turkmod"] .site-main {
+    --simulation-tone: rgb(28 24 22 / 8%);
+    --simulation-edge-color: #96733f;
+    --simulation-ground-blend: 0%;
+    /* Scale with the available gutter so both vehicles remain visible. */
+    --simulation-scene-height: max(
+      clamp(360px, 100vw - var(--container-wide) + 120px, 840px),
+      (100vw - var(--container-wide)) * 2 / 3
+    );
+  }
+
+  html[data-public-theme="turkmod"][data-theme="dark"] .site-main {
+    --simulation-tone: rgb(12 14 18 / 34%);
+    --simulation-edge-color: var(--t-bg);
+    --simulation-ground-blend: 60%;
+  }
+
+  html[data-public-theme="turkmod"] .site-main::before,
+  html[data-public-theme="turkmod"] .site-main::after {
+    --simulation-ground: color-mix(in srgb, var(--simulation-ground-color), var(--t-bg) var(--simulation-ground-blend));
+    content: "";
+    position: fixed;
+    top: var(--t-header-height);
+    bottom: 0;
+    width: max(0px, (100% - var(--container-wide)) / 2);
+    pointer-events: none;
+    background-color: var(--simulation-ground);
+    background-image:
+      linear-gradient(
+        var(--simulation-edge-direction),
+        transparent calc(100% - 24px),
+        color-mix(in srgb, var(--simulation-edge-color) 22%, transparent) calc(100% - 11px),
+        var(--simulation-edge-color)
+      ),
+      linear-gradient(var(--simulation-tone) 54%, var(--simulation-ground)),
+      var(--simulation-art);
+    background-size: 100% 100%, 100% var(--simulation-scene-height), auto var(--simulation-scene-height);
+    background-position: center, center top, var(--simulation-focal-point) top;
+    background-repeat: no-repeat;
+  }
+
+  html[data-public-theme="turkmod"] .site-main::before {
+    --simulation-art: url("../images/simulation-truck.webp");
+    --simulation-edge-direction: to right;
+    --simulation-focal-point: 50%;
+    --simulation-ground-color: #33302f;
+    left: 0;
+  }
+
+  html[data-public-theme="turkmod"] .site-main::after {
+    --simulation-art: url("../images/simulation-tractor.webp");
+    --simulation-edge-direction: to left;
+    --simulation-focal-point: 46%;
+    --simulation-ground-color: #4a3929;
+    right: 0;
+  }
+
+  html[data-public-theme="turkmod"] .site-footer {
+    position: relative;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html[data-public-theme="turkmod"] .site-main::before,
+    html[data-public-theme="turkmod"] .site-main::after {
+      animation: simulation-wallpaper-light-in 900ms ease-out;
+    }
+
+    @keyframes simulation-wallpaper-light-in {
+      from { filter: brightness(0.88); }
+      to { filter: brightness(1); }
+    }
+  }
+}

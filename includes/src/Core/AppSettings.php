@@ -138,6 +138,9 @@ final class AppSettings
             apcu_delete(self::APCU_KEY);
         }
         $cacheFile = $this->cacheFile();
+        if (function_exists('opcache_invalidate')) {
+            @opcache_invalidate($cacheFile, true);
+        }
         if (is_file($cacheFile)) {
             @unlink($cacheFile);
         }
@@ -167,6 +170,9 @@ final class AppSettings
             if ($success && is_array($cached)) {
                 $this->settings = $this->completeSettings($settings, $cached, $definitions);
                 $this->loaded = true;
+                if (array_diff_key($definitions, $cached) !== []) {
+                    $this->storeCache();
+                }
                 return;
             }
         }
@@ -185,6 +191,9 @@ final class AppSettings
             if (is_array($cached) && $cached !== []) {
                 $this->settings = $this->completeSettings($settings, $cached, $definitions);
                 $this->loaded = true;
+                if (array_diff_key($definitions, $cached) !== []) {
+                    $this->storeCache();
+                }
                 if (function_exists('apcu_store')) {
                     apcu_store(self::APCU_KEY, $this->settings, self::CACHE_TTL);
                 }
@@ -212,7 +221,12 @@ final class AppSettings
 
         $this->settings = $settings;
         $this->loaded = true;
+        $this->storeCache();
+    }
 
+    private function storeCache(): void
+    {
+        $cacheFile = $this->cacheFile();
         $cacheDir = dirname($cacheFile);
         if (!is_dir($cacheDir)) {
             @mkdir($cacheDir, 0775, true);
@@ -225,6 +239,9 @@ final class AppSettings
                 if (!@rename($tmpFile, $cacheFile)) {
                     @unlink($tmpFile);
                 }
+            }
+            if (function_exists('opcache_invalidate')) {
+                @opcache_invalidate($cacheFile, true);
             }
         }
         if (function_exists('apcu_store')) {
@@ -247,6 +264,23 @@ final class AppSettings
             }
         }
 
+        // Newly deployed definitions may be absent from an otherwise valid cache.
+        // Hydrate their saved values rather than silently replacing them with defaults.
+        $missing = array_diff_key($definitions, $knownCached);
+        if ($missing !== [] && $this->pdo instanceof \PDO) {
+            $placeholders = implode(',', array_fill(0, count($missing), '?'));
+            $stmt = $this->pdo->prepare('SELECT setting_key, setting_value FROM admin_settings WHERE setting_key IN (' . $placeholders . ')');
+            $stmt->execute(array_keys($missing));
+            while ($row = $stmt->fetch(\PDO::FETCH_ASSOC)) {
+                $key = (string) $row['setting_key'];
+                if (isset($missing[$key])) {
+                    $value = (string) $row['setting_value'];
+                    $knownCached[$key] = function_exists('adminNormalizeSettingValue')
+                        ? adminNormalizeSettingValue($key, $value, $definitions[$key])
+                        : $value;
+                }
+            }
+        }
         return array_replace($defaults, $knownCached);
     }
 

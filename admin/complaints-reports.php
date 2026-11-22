@@ -335,7 +335,7 @@ $userActiveCount = $userStatusCounts['open'] + $userStatusCounts['reviewing'];
 $totalActiveCount = $topicActiveCount + $userActiveCount;
 
 $currentStatus = is_string($_GET['status'] ?? null) ? $_GET['status'] : 'open';
-$currentStatus = $currentStatus === '' || in_array($currentStatus, $allowedStatuses, true) ? $currentStatus : 'open';
+$currentStatus = in_array($currentStatus, ['', 'active'], true) || in_array($currentStatus, $allowedStatuses, true) ? $currentStatus : 'open';
 $filters = [
     'q' => trim((string) ($_GET['q'] ?? '')),
     'reason' => trim((string) ($_GET['reason'] ?? '')),
@@ -379,9 +379,11 @@ if ($activeTab === 'users') {
 
 $successMsg = get_flash('success');
 $errorMsg = get_flash('error');
-$currentStatusLabel = $currentStatus !== ''
-    ? adminComplaintsStatusLabel($statusLabels, $currentStatus)
-    : 'Tüm kayıtlar';
+$currentStatusLabel = match ($currentStatus) {
+    '' => 'Tüm kayıtlar',
+    'active' => 'Açık ve incelenen',
+    default => adminComplaintsStatusLabel($statusLabels, $currentStatus),
+};
 
 require_once __DIR__ . '/header.php';
 ?>
@@ -395,14 +397,14 @@ require_once __DIR__ . '/header.php';
 
     <?= adminRenderTabBar([
         'topics' => [
-            'href' => adminComplaintsUrl('topics'),
+            'href' => adminComplaintsUrl('topics', $currentStatus === 'active' ? ['status' => 'active'] : []),
             'icon' => 'bi-flag',
             'label' => 'Konu Raporları',
             'badge' => number_format($topicActiveCount, 0, ',', '.'),
             'badge_tone' => $topicActiveCount > 0 ? 'danger' : 'muted',
         ],
         'users' => [
-            'href' => adminComplaintsUrl('users'),
+            'href' => adminComplaintsUrl('users', $currentStatus === 'active' ? ['status' => 'active'] : []),
             'icon' => 'bi-person-exclamation',
             'label' => 'Kullanıcı Şikayetleri',
             'badge' => number_format($userActiveCount, 0, ',', '.'),
@@ -548,6 +550,7 @@ require_once __DIR__ . '/header.php';
                         <label class="ui-admin-form-label" for="report-status-filter">Durum</label>
                         <select id="report-status-filter" name="status" class="ui-admin-form-select">
                             <option value="" <?= $currentStatus === '' ? 'selected' : '' ?>>Tüm kayıtlar</option>
+                            <option value="active" <?= $currentStatus === 'active' ? 'selected' : '' ?>>Açık ve incelenen</option>
                             <?php foreach ($statusLabels as $key => $meta): ?>
                                 <option value="<?= htmlspecialchars($key) ?>" <?= $currentStatus === $key ? 'selected' : '' ?>><?= htmlspecialchars($meta[0]) ?></option>
                             <?php endforeach; ?>

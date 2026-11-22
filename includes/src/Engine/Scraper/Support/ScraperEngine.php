@@ -17,7 +17,7 @@ require_once dirname(__DIR__, 4) . '/helpers.php';
 require_once dirname(__DIR__, 2) . '/Media/Support/helpers.php';
 
 /**
- * Content Scraper Engine ï¿½ Fetch, Parse, Download, Translate
+ * Fetch, parse, download and translate scraped content.
  */
 
 class ScraperEngine
@@ -152,11 +152,27 @@ class ScraperEngine
         return false;
     }
 
-    private function normalizeModsClubTitleVersion(string $title, string $detectedVersion = ''): string
+    private function isModsGamingUrl(string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        return in_array($host, ['modsgaming.us', 'www.modsgaming.us'], true);
+    }
+
+    private function isModsGamingDownloadUrl(string $url): bool
+    {
+        return $this->isModsGamingUrl($url)
+            && preg_match('~^/load/0-0-1-\d+-\d+$~D', (string) parse_url($url, PHP_URL_PATH)) === 1;
+    }
+
+    private function normalizeModTitleVersion(string $title, string $detectedVersion, bool $normalizeVersionBrackets): string
     {
         $title = trim($title);
         if ($title === '') {
             return $title;
+        }
+
+        if ($normalizeVersionBrackets) {
+            $title = strtr($title, ['[' => '(', ']' => ')', '{' => '(', '}' => ')']);
         }
 
         // 1. Replace commas in version-like numbers with dots (e.g. (1,60) -> (1.60), v1,60 -> v1.60)
@@ -272,7 +288,7 @@ class ScraperEngine
         return $allowed ? ['data' => $data, 'mime' => $mime] : null;
     }
 
-    private function fetchUrl(string $url, array $customHeaders = [], bool $binary = false): ?string
+    private function fetchUrl(string $url, array $customHeaders = [], bool $binary = false, bool $resolveDownloadRedirect = false): ?string
     {
         if (!$this->isSafeFetchUrl($url)) {
             return null;
@@ -283,7 +299,7 @@ class ScraperEngine
         }
 
         // HTTP sayfaları için önbellek (binary değilse)
-        if (!$binary) {
+        if (!$binary && !$resolveDownloadRedirect) {
             $cacheKey = 'page:' . $url;
             if (array_key_exists($cacheKey, self::$pageCache)) {
                 return self::$pageCache[$cacheKey];
@@ -332,7 +348,7 @@ class ScraperEngine
                 CURLOPT_URL            => $currentUrl,
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_FOLLOWLOCATION => false,
-                CURLOPT_HEADER         => true,
+                CURLOPT_HEADER         => !$resolveDownloadRedirect,
                 CURLOPT_MAXREDIRS      => 0,
                 CURLOPT_TIMEOUT        => $this->timeout,
                 CURLOPT_CONNECTTIMEOUT => $connectTimeout,
@@ -351,6 +367,10 @@ class ScraperEngine
             if (defined('CURLOPT_RESOLVE')) {
                 $curlOptions[CURLOPT_RESOLVE] = [$inspection['curl_resolve']];
             }
+            if ($resolveDownloadRedirect) {
+                // The source only sends Location for GET. Abort if a response body arrives.
+                $curlOptions[CURLOPT_WRITEFUNCTION] = static fn ($handle, string $chunk): int => 0;
+            }
             curl_setopt_array($ch, $curlOptions);
             if ($this->proxyUrl !== '') {
                 curl_setopt($ch, CURLOPT_PROXY, $this->proxyUrl);
@@ -359,7 +379,23 @@ class ScraperEngine
             $response = curl_exec($ch);
             $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             $headerSize = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+            $downloadTarget = $resolveDownloadRedirect ? curl_getinfo($ch, CURLINFO_REDIRECT_URL) : '';
             unset($ch);
+
+            if ($resolveDownloadRedirect) {
+                if ($httpCode < 300 || $httpCode >= 400 || !$downloadTarget || !$this->isSafeFetchUrl($downloadTarget)) {
+                    return null;
+                }
+                if (!$this->isModsGamingDownloadUrl($downloadTarget)) {
+                    return $downloadTarget;
+                }
+                if (!$this->followRedirects) {
+                    return null;
+                }
+                $currentUrl = $downloadTarget;
+                $redirects++;
+                continue 2;
+            }
 
             if (is_string($response) && $httpCode >= 300 && $httpCode < 400 && $this->followRedirects) {
                 $headerBlock = substr($response, 0, $headerSize);
@@ -395,26 +431,7 @@ class ScraperEngine
         if ($location === '') {
             return null;
         }
-        if (parse_url($location, PHP_URL_SCHEME)) {
-            return $location;
-        }
-
-        $base = parse_url($baseUrl);
-        if (empty($base['scheme']) || empty($base['host'])) {
-            return null;
-        }
-
-        $port = isset($base['port']) ? ':' . $base['port'] : '';
-        if (str_starts_with($location, '//')) {
-            return $base['scheme'] . ':' . $location;
-        }
-        if (str_starts_with($location, '/')) {
-            return $base['scheme'] . '://' . $base['host'] . $port . $location;
-        }
-
-        $path = (string)($base['path'] ?? '/');
-        $dir = rtrim(str_replace('\\', '/', dirname($path)), '/');
-        return $base['scheme'] . '://' . $base['host'] . $port . ($dir !== '' ? $dir : '') . '/' . $location;
+        return $this->resolveUrl($location, $baseUrl) ?: null;
     }
 
     private function normalizeHtmlEncoding(string $html): string
@@ -438,13 +455,16 @@ class ScraperEngine
     public function parseTopicPage(string $html, array $selectors, string $baseUrl = ''): array
     {
         // Aynı HTML'i tekrar parse etme (önbellek)
-        $cacheKey = 'parse:' . md5($html) . ':' . md5(json_encode($selectors));
+        $cacheKey = hash('sha256', serialize([
+            $html, $selectors, $baseUrl, $this->cleanHtmlEnabled, $this->stripScripts, $this->stripIframes,
+        ]));
         if (array_key_exists($cacheKey, self::$parseCache)) {
             return self::$parseCache[$cacheKey];
         }
 
         $result = [
             'title'          => '',
+            'source_published_at' => null,
             'content'        => '',
             'images'         => [],
             'download_links' => [],
@@ -456,6 +476,7 @@ class ScraperEngine
         $doc->loadHTML($html, LIBXML_NOERROR | LIBXML_NOWARNING);
         $xpath = new DOMXPath($doc);
         libxml_clear_errors();
+        $result['source_published_at'] = $this->findSourcePublishedAt($xpath, $baseUrl);
 
         // Title
         if (!empty($selectors['title'])) {
@@ -518,13 +539,13 @@ class ScraperEngine
                 foreach ($nodes as $node) {
                     $href = $node->getAttribute('href');
                     $text = trim($node->textContent) ?: 'Link';
-                    if ($href && $href !== '#' && !str_starts_with($href, 'javascript:')) {
+                    if ($this->isUsableHref($href)) {
                         $resolvedUrl = $this->resolveUrl($href, $baseUrl);
                         if (!in_array($resolvedUrl, $seenDlUrls, true)) {
                             $seenDlUrls[] = $resolvedUrl;
                             $result['download_links'][] = [
                                 'name' => $text,
-                'url'  => $resolvedUrl,
+                                'url'  => $resolvedUrl,
                             ];
                         }
                     }
@@ -536,6 +557,46 @@ class ScraperEngine
         self::$parseCache[$cacheKey] = $result;
 
         return $result;
+    }
+
+    private function findSourcePublishedAt(DOMXPath $xpath, string $url): ?string
+    {
+        $query = '//meta[@property="article:published_time"]/@content'
+            . ' | //*[@itemprop="datePublished"]/@content'
+            . ' | //*[@itemprop="datePublished"]/@datetime';
+        if ($this->isModsClubSource($url, '')) {
+            $query .= ' | //span[contains(concat(" ", normalize-space(@class), " "), " post-meta-item ")]'
+                . '[i[contains(concat(" ", normalize-space(@class), " "), " ya-calendar ")]]';
+        }
+        foreach ($xpath->query($query) as $node) {
+            $publishedAt = self::normalizeSourcePublishedAt($node->textContent);
+            if ($publishedAt !== null) {
+                return $publishedAt;
+            }
+        }
+
+        return null;
+    }
+
+    public static function normalizeSourcePublishedAt(mixed $value): ?string
+    {
+        if (!is_string($value)) {
+            return null;
+        }
+        $value = trim($value);
+        if (preg_match('/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/D', $value) !== 1) {
+            return null;
+        }
+        try {
+            $date = new \DateTimeImmutable($value);
+        } catch (\Exception) {
+            return null;
+        }
+        if (\DateTimeImmutable::getLastErrors() !== false || $date->getTimestamp() <= 0 || $date->getTimestamp() > 2147483647) {
+            return null;
+        }
+
+        return $date->setTimezone(new \DateTimeZone(date_default_timezone_get()))->format('Y-m-d H:i:s');
     }
 
     /**
@@ -599,7 +660,7 @@ class ScraperEngine
                         $image = $this->extractThumbnailNearNode($node, $xpath);
                     }
                     
-                    if ($href && $href !== '#') {
+                    if ($this->isUsableHref($href)) {
                         $resolved = $this->resolveUrl($href, $baseUrl);
                         if (!in_array($resolved, $urls)) {
                             $urls[] = $resolved;
@@ -627,7 +688,7 @@ class ScraperEngine
         $queries[] = '//*[contains(concat(" ", normalize-space(@class), " "), " next ")]//a';
         $queries[] = '//nav//a';
         $queries[] = '//*[contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pagination") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pager") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "page-numbers") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "nav-links") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pagenavi")]//a';
-        $queries[] = '//a[contains(normalize-space(.), "Next") or contains(normalize-space(.), "Older") or contains(normalize-space(.), "Sonraki") or contains(normalize-space(.), "ÿ") or contains(normalize-space(.), "þ")]';
+        $queries[] = '//a[contains(normalize-space(.), "Next") or contains(normalize-space(.), "Older") or contains(normalize-space(.), "Sonraki") or contains(normalize-space(.), "»") or contains(normalize-space(.), "›") or contains(normalize-space(.), "→")]';
 
         $nextUrl = $this->findPaginationUrl($xpath, $queries, $baseUrl, true);
         if ($nextUrl === '' && $selector !== '') {
@@ -695,7 +756,7 @@ class ScraperEngine
                         $image = $this->extractThumbnailNearNode($node, $xpath);
                     }
                     
-                    if ($href && $href !== '#') {
+                    if ($this->isUsableHref($href)) {
                         $resolved = $this->resolveUrl($href, $baseUrl);
                         if (!in_array($resolved, $urls)) {
                             $urls[] = $resolved;
@@ -738,7 +799,7 @@ class ScraperEngine
         $queries[] = '//*[contains(concat(" ", normalize-space(@class), " "), " next ")]//a';
         $queries[] = '//nav//a';
         $queries[] = '//*[contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pagination") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pager") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "page-numbers") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "nav-links") or contains(translate(@class, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), "pagenavi")]//a';
-        $queries[] = '//a[contains(normalize-space(.), "Next") or contains(normalize-space(.), "Older") or contains(normalize-space(.), "Sonraki") or contains(normalize-space(.), "ï¿½") or contains(normalize-space(.), "ï¿½")]';
+        $queries[] = '//a[contains(normalize-space(.), "Next") or contains(normalize-space(.), "Older") or contains(normalize-space(.), "Sonraki") or contains(normalize-space(.), "»") or contains(normalize-space(.), "›") or contains(normalize-space(.), "→")]';
 
         $nextUrl = $this->findPaginationUrl($xpath, $queries, $baseUrl, true);
         if ($nextUrl !== '') {
@@ -792,7 +853,16 @@ class ScraperEngine
         }
         $realSaveDir = realpath($saveDir);
         if ($realSaveDir === false || !str_starts_with($normalize($realSaveDir), $root . '/')) { return null; }
-        $filename = \uploadTitleFilename($topicSlug, $extension, $sequence);
+        $filename = match ($this->imageFilenameMode) {
+            'hash' => hash('sha256', $imageData) . '.' . $extension,
+            'original' => \uploadTitleFilename(
+                pathinfo(rawurldecode(basename((string) parse_url($imageUrl, PHP_URL_PATH))), PATHINFO_FILENAME),
+                $extension,
+                null,
+                $topicSlug
+            ),
+            default => \uploadTitleFilename($topicSlug, $extension, $sequence),
+        };
         if (strpbrk($filename, '/\\') !== false || str_contains($filename, '..')) { return null; }
 
         $fullPath = '';
@@ -972,6 +1042,10 @@ class ScraperEngine
 
         // Parse content
         $parsed = $this->parseTopicPage($html, $selectors, $url);
+        $isModsGaming = $this->isModsGamingUrl($baseUrl);
+        $isModsGamingTruck = $isModsGaming
+            && preg_match('~^/load/(?:ets2|ats)/~i', (string) parse_url($url, PHP_URL_PATH)) === 1;
+        $normalizeTitle = $isModsGamingTruck || $this->isModsClubSource($url, $baseUrl);
         $authorDetection = $this->detectAuthorFromContent($parsed['content'] ?? '', $settings, $botSettings);
         $versionDetection = $this->detectVersionFromContent($parsed['content'] ?? '', $settings, $botSettings);
 
@@ -983,19 +1057,20 @@ class ScraperEngine
         }
 
         $result['title'] = $this->applySiteTextReplacements($parsed['title'], $replacementRules, 'title');
-        if ($this->isModsClubSource($url, $baseUrl)) {
-            $result['title'] = $this->normalizeModsClubTitleVersion($result['title'], $versionDetection);
+        $result['source_published_at'] = $parsed['source_published_at'];
+        if ($normalizeTitle) {
+            $result['title'] = $this->normalizeModTitleVersion($result['title'], $versionDetection, $isModsGamingTruck);
         }
         $content = $this->applySiteTextReplacements($rawContent, $replacementRules, 'content');
         $result['content'] = $this->applyContentAlignment($content, $contentAlign);
         $result['images'] = array_slice($parsed['images'], 0, $maxImages);
 
         if ($minTitleLength > 0 && mb_strlen(trim($result['title'])) < $minTitleLength) {
-            $result['error'] = 'Baï¿½lï¿½k minimum uzunluk sï¿½nï¿½rï¿½nï¿½n altï¿½nda.';
+            $result['error'] = "Başlık en az {$minTitleLength} karakter olmalı.";
             return $result;
         }
         if ($minContentLength > 0 && mb_strlen(trim(strip_tags($result['content']))) < $minContentLength) {
-            $result['error'] = 'ï¿½ï¿½erik minimum uzunluk sï¿½nï¿½rï¿½nï¿½n altï¿½nda.';
+            $result['error'] = "İçerik en az {$minContentLength} karakter olmalı.";
             return $result;
         }
         
@@ -1010,9 +1085,23 @@ class ScraperEngine
         // Download links
         $dlLines = [];
         if ($extractDownloadLinks) {
+            $seenDownloadUrls = [];
             foreach ($parsed['download_links'] as $dl) {
-                $name = $this->applySiteTextReplacements($dl['name'] ?? 'Link', $replacementRules, 'download_links');
-                $dlLines[] = $name . '|' . ($dl['url'] ?? '');
+                $downloadUrl = $dl['url'];
+                $name = $dl['name'];
+                if ($isModsGaming && $this->isModsGamingDownloadUrl($downloadUrl)) {
+                    $target = $this->fetchUrl($downloadUrl, resolveDownloadRedirect: true);
+                    if ($target !== null) {
+                        $downloadUrl = $target;
+                        $name = 'Download from ' . (parse_url($target, PHP_URL_HOST) ?: $target);
+                    }
+                }
+                if (isset($seenDownloadUrls[$downloadUrl])) {
+                    continue;
+                }
+                $seenDownloadUrls[$downloadUrl] = true;
+                $name = $this->applySiteTextReplacements($name, $replacementRules, 'download_links');
+                $dlLines[] = $name . '|' . $downloadUrl;
             }
         }
         $result['download_links'] = implode("\n", $dlLines);
@@ -1037,7 +1126,7 @@ class ScraperEngine
             $result['downloaded_images'] = $result['images'];
         }
         if ($requireCoverImage && empty($result['downloaded_images'])) {
-            $result['error'] = 'Kapak gï¿½rseli bulunamadï¿½.';
+            $result['error'] = 'Kapak görseli bulunamadı veya kaydedilemedi.';
             return $result;
         }
         $result['images_count'] = count($result['downloaded_images']);
@@ -1051,8 +1140,8 @@ class ScraperEngine
             if ($translateTitle && $result['title']) {
                 $result['translated_title'] = $this->translateText($result['title'], $srcLang, $tgtLang) ?? '';
                 if ($result['translated_title'] !== '') {
-                    if ($this->isModsClubSource($url, $baseUrl)) {
-                        $result['translated_title'] = $this->normalizeModsClubTitleVersion($result['translated_title'], $versionDetection);
+                    if ($normalizeTitle) {
+                        $result['translated_title'] = $this->normalizeModTitleVersion($result['translated_title'], $versionDetection, $isModsGamingTruck);
                     }
                     $result['translated_title'] = preg_replace('/(?<=\d),(?=\d)/u', '.', $result['translated_title']) ?? $result['translated_title'];
                 }
@@ -1081,7 +1170,7 @@ class ScraperEngine
         return $result;
     }
 
-    // ï¿½ï¿½ï¿½ Utility Methods ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
+    // Utility methods
 
     /**
      * Simple CSS selector to XPath converter.
@@ -1105,12 +1194,13 @@ class ScraperEngine
             return implode(' | ', $xpaths);
         }
 
-        $parts = preg_split('/\s+/', $css);
-        $xpathParts = [];
+        preg_match_all('/(?:\[[^\]]*\]|[^\s>\[])+|>/', $css, $matches);
+        $xpath = '';
+        $axis = '//';
 
-        foreach ($parts as $part) {
+        foreach ($matches[0] as $part) {
             if ($part === '>') {
-                $xpathParts[] = '/';
+                $axis = '/';
                 continue;
             }
 
@@ -1141,13 +1231,9 @@ class ScraperEngine
             } else {
                 $xp = $part;
             }
-            $xpathParts[] = $xp;
+            $xpath .= $axis . $xp;
+            $axis = '//';
         }
-
-        $xpath = '//' . implode('//', $xpathParts);
-        // Fix double separators
-        $xpath = preg_replace('#/{3,}#', '//', $xpath);
-        $xpath = str_replace('///', '//', $xpath);
 
         return $xpath;
     }
@@ -1155,7 +1241,7 @@ class ScraperEngine
     private function cssAttributeToXPathCondition(string $attr): string
     {
         $attr = trim($attr);
-        if (!preg_match('/^([a-zA-Z_][a-zA-Z0-9_:-]*)([*^$~|]?=)?\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]]*))?$/', $attr, $matches)) {
+        if (!preg_match('/^([a-zA-Z_][a-zA-Z0-9_:-]*)\s*([*^$~|]?=)?\s*(?:"([^"]*)"|\'([^\']*)\'|([^\]]*))?$/', $attr, $matches, PREG_UNMATCHED_AS_NULL)) {
             return '@' . preg_replace('/[^a-zA-Z0-9_:-]/', '', $attr);
         }
 
@@ -1171,7 +1257,7 @@ class ScraperEngine
             '^=' => "starts-with(@{$name}, {$literal})",
             '$=' => "substring(@{$name}, string-length(@{$name}) - string-length({$literal}) + 1) = {$literal}",
             '~=' => "contains(concat(' ', normalize-space(@{$name}), ' '), " . $this->xpathLiteral(' ' . $value . ' ') . ")",
-            '|=' => "@{$name}={$literal} or starts-with(@{$name}, " . $this->xpathLiteral($value . '-') . ")",
+            '|=' => "(@{$name}={$literal} or starts-with(@{$name}, " . $this->xpathLiteral($value . '-') . "))",
             default => "@{$name}",
         };
     }
@@ -1241,11 +1327,11 @@ class ScraperEngine
     private function isUsableHref(string $href): bool
     {
         $href = trim($href);
-        $lower = strtolower($href);
+        $scheme = parse_url($href, PHP_URL_SCHEME);
 
         return $href !== ''
-            && $href !== '#'
-            && !str_starts_with($lower, 'javascript:');
+            && !str_starts_with($href, '#')
+            && ($scheme === null || in_array(strtolower((string) $scheme), ['http', 'https'], true));
     }
 
     private function isNextPaginationLink(DOMElement $link, string $href): bool
@@ -1321,18 +1407,48 @@ class ScraperEngine
 
     private function resolveUrl(string $url, string $baseUrl): string
     {
-        if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+        $url = trim($url);
+        if (parse_url($url, PHP_URL_SCHEME)) {
             return $url;
         }
+        $base = parse_url($baseUrl);
+        $scheme = $base['scheme'] ?? 'https';
         if (str_starts_with($url, '//')) {
-            return 'https:' . $url;
+            return $scheme . ':' . $url;
         }
-        $baseUrl = rtrim($baseUrl, '/');
-        if (str_starts_with($url, '/')) {
-            $parsed = parse_url($baseUrl);
-            return ($parsed['scheme'] ?? 'https') . '://' . ($parsed['host'] ?? '') . $url;
+        if (empty($base['host'])) {
+            return $url;
         }
-        return $baseUrl . '/' . $url;
+
+        $origin = $scheme . '://' . $base['host'] . (isset($base['port']) ? ':' . $base['port'] : '');
+        $basePath = $base['path'] ?? '/';
+        if (str_starts_with($url, '?')) {
+            return $origin . $basePath . $url;
+        }
+        if (str_starts_with($url, '#')) {
+            return $origin . $basePath . (isset($base['query']) ? '?' . $base['query'] : '') . $url;
+        }
+
+        $relative = preg_split('/(?=[?#])/', $url, 2);
+        $path = $relative[0];
+        if (!str_starts_with($path, '/')) {
+            $path = substr($basePath, 0, strrpos($basePath, '/') + 1) . $path;
+        }
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '..') {
+                if (count($segments) > 1) {
+                    array_pop($segments);
+                }
+            } elseif ($segment !== '.') {
+                $segments[] = $segment;
+            }
+        }
+        $resolvedPath = implode('/', $segments);
+        if (str_ends_with($path, '/.') || str_ends_with($path, '/..')) {
+            $resolvedPath .= '/';
+        }
+        return $origin . ($resolvedPath ?: '/') . ($relative[1] ?? '');
     }
 
     private function extractImageSource(DOMElement $img): string

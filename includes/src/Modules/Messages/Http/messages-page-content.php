@@ -89,13 +89,6 @@ if ($messagesReady && $targetUserFromQuery > 0) {
     }
 }
 
-$threads = $messagesReady
-    ? $service->listThreads($pdo, $userId, 80, rtrim((string) ($baseUri ?? ''), '/'))
-    : [];
-if ($activeThreadId <= 0 && $threads !== []) {
-    $activeThreadId = (int) ($threads[0]['thread_id'] ?? 0);
-}
-
 $activeThreadPayload = $messagesReady && $activeThreadId > 0
     ? $service->openThread($pdo, $userId, $activeThreadId, rtrim((string) ($baseUri ?? ''), '/'))
     : null;
@@ -142,7 +135,8 @@ require_once $projectRoot . '/includes/public-header.php';
 
 <section
     class="messages-shell"
-    aria-label="Mesajlasma"
+    aria-label="Özel mesajlar"
+    data-messages-view="<?= $activeThreadId > 0 && (isset($_GET['thread']) || isset($_GET['with'])) ? 'chat' : 'inbox' ?>"
     data-messages-root
     data-messages-api-url="<?= htmlspecialchars($messagesApiUrl, ENT_QUOTES, 'UTF-8') ?>"
     data-messages-url="<?= htmlspecialchars($messagesBaseUrl, ENT_QUOTES, 'UTF-8') ?>"
@@ -172,27 +166,35 @@ require_once $projectRoot . '/includes/public-header.php';
                     <p>
                         <span data-messages-thread-count><?= number_format(count($threads), 0, ',', '.') ?></span> sohbet
                         <span aria-hidden="true">&middot;</span>
-                        <span data-messages-unread-count><?= number_format($unreadTotal, 0, ',', '.') ?></span> okunmamis
+                        <span data-messages-unread-count><?= number_format($unreadTotal, 0, ',', '.') ?></span> okunmamış
                     </p>
                 </div>
                 <div class="messages-sidebar-actions">
-                    <a href="<?= htmlspecialchars($messagesBaseUrl, ENT_QUOTES, 'UTF-8') ?>" class="messages-refresh-link" title="Yenile">
+                    <a href="<?= htmlspecialchars($messagesBaseUrl, ENT_QUOTES, 'UTF-8') ?>" class="messages-refresh-link" title="Yenile" aria-label="Sohbetleri yenile">
                         <i class="bi bi-arrow-repeat" aria-hidden="true"></i>
                     </a>
                     <button class="messages-new-chat-btn" type="button" aria-label="Yeni Sohbet Başlat" data-messages-new-chat-toggle title="Yeni Mesaj">
                         <i class="bi bi-envelope-plus" aria-hidden="true"></i>
+                        <span>Yeni mesaj</span>
                     </button>
                 </div>
             </div>
             <div class="messages-sidebar-search">
-                <i class="bi bi-search"></i>
-                <input type="text" placeholder="Sohbetlerde ara..." data-messages-sidebar-search-input>
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <input type="search" placeholder="Sohbetlerde ara..." aria-label="Sohbetlerde ara" autocomplete="off" data-messages-sidebar-search-input>
+            </div>
+
+            <div class="messages-no-results" data-messages-no-results role="status" hidden>
+                <i class="bi bi-search" aria-hidden="true"></i>
+                <strong>Sohbet bulunamadı</strong>
+                <p>Farklı bir isim veya kelimeyle tekrar ara.</p>
             </div>
 
             <?php if ($threads === []): ?>
                 <div class="messages-empty-state">
                     <i class="bi bi-inbox" aria-hidden="true"></i>
-                    <p>Henuz sohbet yok. Yeni mesaj butonu ile yeni bir sohbet baslatabilirsiniz.</p>
+                    <strong>İlk sohbetini başlat</strong>
+                    <p>Bir üyeye ulaşmak için Yeni mesaj butonunu kullanabilirsin.</p>
                 </div>
             <?php else: ?>
                 <div class="messages-thread-list" data-messages-thread-list>
@@ -216,6 +218,7 @@ require_once $projectRoot . '/includes/public-header.php';
                             <a
                                 href="<?= htmlspecialchars($threadUrl, ENT_QUOTES, 'UTF-8') ?>"
                                 class="messages-thread-item<?= $isActive ? ' is-active' : '' ?>"
+                                <?= $isActive ? 'aria-current="true"' : '' ?>
                             >
                             <span class="messages-avatar-presence messages-avatar-presence--thread">
                                 <img
@@ -251,7 +254,7 @@ require_once $projectRoot . '/includes/public-header.php';
                                 <span class="messages-thread-preview"><?= htmlspecialchars((string) ($threadItem['last_message_preview'] ?? ''), ENT_QUOTES, 'UTF-8') ?></span>
                                 <?php if (!empty($threadItem['last_message_is_mine'])): ?>
                                     <span class="messages-thread-read-state<?= !empty($threadItem['last_message_read']) ? ' is-read' : '' ?>">
-                                        <?= !empty($threadItem['last_message_read']) ? 'Okundu' : 'Gonderildi' ?>
+                                        <?= !empty($threadItem['last_message_read']) ? 'Okundu' : 'Gönderildi' ?>
                                     </span>
                                 <?php endif; ?>
                             </span>
@@ -280,11 +283,14 @@ require_once $projectRoot . '/includes/public-header.php';
             <?php if ($activeThread === null): ?>
                 <div class="messages-empty-chat">
                     <i class="bi bi-chat-square-text" aria-hidden="true"></i>
-                    <h2>Sohbet secin</h2>
-                    <p>Sol listeden bir sohbet secerek veya yeni sohbet baslatarak mesajlasmaya devam edebilirsiniz.</p>
+                    <h2>Sohbetlerin burada</h2>
+                    <p>Listeden bir sohbet seç veya Yeni mesaj ile ilk adımı at.</p>
                 </div>
             <?php else: ?>
-                <header class="messages-panel-head">
+                <header class="messages-panel-head" tabindex="-1">
+                    <button type="button" class="messages-back" data-messages-back aria-label="Sohbet listesine dön" title="Sohbetlere dön">
+                        <i class="bi bi-arrow-left" aria-hidden="true"></i>
+                    </button>
                     <?php
                     $peerProfileUrl = publicProfileUrl([
                         'id' => (int) ($activeThread['with_user_id'] ?? 0),
@@ -322,7 +328,7 @@ require_once $projectRoot . '/includes/public-header.php';
                         </span>
                         <div class="messages-peer-copy">
                             <strong><?= htmlspecialchars((string) ($activeThread['with_user_name'] ?? 'Kullanici'), ENT_QUOTES, 'UTF-8') ?></strong>
-                            <span>Profilini Gör</span>
+                            <span>Profilini gör</span>
                         </div>
                     </a>
                 </header>
@@ -331,7 +337,7 @@ require_once $projectRoot . '/includes/public-header.php';
                     <?php if ($activeMessages === []): ?>
                         <div class="messages-stream-empty">
                             <i class="bi bi-envelope-open" aria-hidden="true"></i>
-                            <p>Bu sohbette henuz mesaj yok. Ilk mesaji gonderebilirsiniz.</p>
+                            <p>Henüz mesaj yok. Bir merhaba ile başlayabilirsin.</p>
                         </div>
                     <?php else: ?>
                         <?php
@@ -346,14 +352,17 @@ require_once $projectRoot . '/includes/public-header.php';
                             $isRead = !empty($msg['is_read_by_recipient']);
 
                             // Determine group position
+                            $msgDate = date('Y-m-d', strtotime((string) ($msg['created_at'] ?? '')));
+                            $nextDate = ($i + 1 < $msgCount)
+                                ? date('Y-m-d', strtotime((string) ($activeMessages[$i + 1]['created_at'] ?? '')))
+                                : null;
                             $nextSenderId = ($i + 1 < $msgCount)
                                 ? (int) ($activeMessages[$i + 1]['sender_user_id'] ?? 0)
                                 : null;
-                            $isGroupStart = ($prevSenderId === null || $prevSenderId !== $senderId);
-                            $isGroupEnd = ($nextSenderId === null || $nextSenderId !== $senderId);
+                            $isGroupStart = ($prevSenderId === null || $prevSenderId !== $senderId || $prevDate !== $msgDate);
+                            $isGroupEnd = ($nextSenderId === null || $nextSenderId !== $senderId || $nextDate !== $msgDate);
 
                             // Date separator
-                            $msgDate = date('Y-m-d', strtotime((string) ($msg['created_at'] ?? '')));
                             if ($msgDate !== $prevDate && $msgDate !== '1970-01-01'):
                                 $label = date('d.m.Y', strtotime($msgDate));
                         ?>
@@ -366,6 +375,7 @@ require_once $projectRoot . '/includes/public-header.php';
                             // Group classes
                             $groupClasses = 'msg';
                             $groupClasses .= $isMine ? ' is-mine' : ' is-theirs';
+                            $groupClasses .= !empty($msg['is_deleted']) ? ' is-deleted' : '';
                             $showAvatar = !$isMine && ($isGroupEnd || (!$isGroupStart && !$isGroupEnd && $i === $msgCount - 1));
                             if ($isGroupStart) $groupClasses .= ' msg-group-first';
                             if ($isGroupEnd) $groupClasses .= ' msg-group-last';
@@ -394,7 +404,7 @@ require_once $projectRoot . '/includes/public-header.php';
                                             <?= htmlspecialchars((string) ($msg['created_at_label'] ?? ''), ENT_QUOTES, 'UTF-8') ?>
                                         </time>
                                         <?php if ($isMine): ?>
-                                        <span class="msg-read-state<?= $isRead ? ' is-read' : '' ?>"<?= $isRead && !empty($msg['read_at_label']) ? ' title="Görüldü: ' . htmlspecialchars((string)$msg['read_at_label'], ENT_QUOTES, 'UTF-8') . '"' : '' ?>>
+                                        <span class="msg-read-state<?= $isRead ? ' is-read' : '' ?>" role="img" aria-label="<?= $isRead ? 'Okundu' : 'Gönderildi' ?>"<?= $isRead && !empty($msg['read_at_label']) ? ' title="Görüldü: ' . htmlspecialchars((string)$msg['read_at_label'], ENT_QUOTES, 'UTF-8') . '"' : '' ?>>
                                             <?php if ($isRead): ?>
                                                 <i class="bi bi-check-all" aria-hidden="true"></i>
                                             <?php else: ?>
@@ -405,6 +415,17 @@ require_once $projectRoot . '/includes/public-header.php';
                                     </div>
                                     <?php endif; ?>
                                 </div>
+                                <?php if ($isMine && empty($msg['is_deleted']) && time() - strtotime((string) ($msg['created_at'] ?? '')) <= 15 * 60): ?>
+                                    <div class="msg-options dropdown">
+                                        <button class="msg-options-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Mesaj seçenekleri">
+                                            <i class="bi bi-three-dots" aria-hidden="true"></i>
+                                        </button>
+                                        <ul class="dropdown-menu dropdown-menu-end">
+                                            <li><button class="dropdown-item" type="button" data-msg-action="edit"><i class="bi bi-pencil" aria-hidden="true"></i> Düzenle</button></li>
+                                            <li><button class="dropdown-item text-danger" type="button" data-msg-action="delete"><i class="bi bi-trash" aria-hidden="true"></i> Sil</button></li>
+                                        </ul>
+                                    </div>
+                                <?php endif; ?>
                             </article>
                         <?php
                             $prevSenderId = $senderId;
@@ -418,11 +439,12 @@ require_once $projectRoot . '/includes/public-header.php';
                     <input type="hidden" name="action" value="send">
                     <input type="hidden" name="thread_id" value="<?= (int) $activeThreadId ?>" data-messages-thread-id>
                     <div class="messages-composer-inner">
-                        <textarea class="messages-composer-textarea" name="body" rows="1" maxlength="4000" placeholder="Bir mesaj yazın..." required></textarea>
-                        <button type="submit" class="messages-submit"<?= $messagesReady ? '' : ' disabled aria-disabled="true"' ?> title="Gönder">
+                        <textarea class="messages-composer-textarea" name="body" rows="1" maxlength="4000" placeholder="Bir mesaj yazın..." aria-label="Mesajınız" aria-describedby="messages-composer-help" required></textarea>
+                        <button type="submit" class="messages-submit"<?= $messagesReady ? '' : ' disabled aria-disabled="true"' ?> title="Gönder" aria-label="Mesajı gönder">
                             <i class="bi bi-send-fill" aria-hidden="true"></i>
                         </button>
                     </div>
+                    <p class="messages-composer-help" id="messages-composer-help">Enter ile gönder <span aria-hidden="true">·</span> Shift + Enter ile yeni satır</p>
                 </form>
             <?php endif; ?>
         </section>
@@ -430,7 +452,14 @@ require_once $projectRoot . '/includes/public-header.php';
 </section>
 
 <!-- Modal overlay starting new chats -->
-<div class="messages-modal" id="newChatModal" role="dialog" aria-modal="true" aria-labelledby="newChatModalTitle" hidden aria-hidden="true">
+<?php
+$retryNewChat = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
+    && ($_POST['action'] ?? null) === 'start'
+    && $errorMessage !== '';
+$newChatRecipient = $retryNewChat && is_string($_POST['target_user_name'] ?? null) ? $_POST['target_user_name'] : '';
+$newChatDraft = $retryNewChat && is_string($_POST['body'] ?? null) ? $_POST['body'] : '';
+?>
+<div class="messages-modal" id="newChatModal" role="dialog" aria-modal="true" aria-labelledby="newChatModalTitle"<?= $retryNewChat ? ' data-messages-retry' : '' ?> hidden aria-hidden="true">
     <div class="messages-modal-backdrop" data-messages-modal-close data-ui-modal-close></div>
     <div class="messages-modal-container ui-modal-shell ui-panel">
         <div class="messages-modal-header ui-modal__head ui-panel__head">
@@ -445,18 +474,25 @@ require_once $projectRoot . '/includes/public-header.php';
                 <input type="hidden" name="action" value="start">
                 <input type="hidden" name="target_user_id" value="" data-messages-target-user-id>
 
+                <?php if ($retryNewChat): ?>
+                    <div class="messages-alert is-error" role="alert" data-messages-retry-error>
+                        <i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i>
+                        <span><?= htmlspecialchars($errorMessage, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span>
+                    </div>
+                <?php endif; ?>
                 <div class="messages-modal-field">
                     <label for="newChatSearch">Kullanıcı Ara</label>
                     <div class="messages-modal-search-wrapper">
                         <i class="bi bi-search"></i>
-                        <input type="text" id="newChatSearch" name="target_user_name" autocomplete="off" placeholder="En az 2 harf yazın..." data-messages-user-search required>
+                        <input type="text" id="newChatSearch" name="target_user_name" value="<?= htmlspecialchars($newChatRecipient, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>" autocomplete="off" placeholder="En az 2 harf yazın..." data-messages-user-search required>
                     </div>
                     <div class="messages-search-results" data-messages-search-results hidden></div>
                 </div>
 
                 <div class="messages-modal-field">
                     <label for="newChatMessage">Mesajınız</label>
-                    <textarea id="newChatMessage" name="body" rows="4" maxlength="4000" placeholder="İlk mesajınızı buraya yazın..." required></textarea>
+                    <textarea id="newChatMessage" name="body" rows="4" maxlength="4000" placeholder="İlk mesajınızı buraya yazın..." required>
+<?= htmlspecialchars($newChatDraft, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></textarea>
                 </div>
 
             </div>

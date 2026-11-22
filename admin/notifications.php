@@ -17,19 +17,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $suppressAdminFooterToasts = true;
 
 require_once __DIR__ . '/../includes/notifications.php';
+require_once __DIR__ . '/notification-center-helpers.php';
 
 $pageTitle = 'Bildirim Merkezi';
 $currentUserId = (int) ($_SESSION['_auth_user_id'] ?? 0);
-$tab = $_GET['tab'] ?? 'history';
+$tab = $_GET['tab'] ?? 'rules';
 $legacyTabRedirects = ['templates' => 'site'];
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && isset($legacyTabRedirects[(string) $tab])) {
     header('Location: notifications.php?tab=' . $legacyTabRedirects[(string) $tab]);
     exit;
 }
-$allowedTabs = ['history', 'new', 'site', 'email'];
+$allowedTabs = ['rules', 'content', 'delivery', 'history', 'new', 'site', 'email'];
 if (!in_array($tab, $allowedTabs, true)) {
-    $tab = 'history';
+    $tab = 'rules';
 }
+$notificationDrawerMode = $tab === 'content' && ($_GET['drawer'] ?? '') === '1';
 $emailGroup = (string) ($_GET['email_group'] ?? 'account');
 $allowedEmailGroups = ['bulk', 'account', 'admin', 'events', 'settings'];
 if (!in_array($emailGroup, $allowedEmailGroups, true)) {
@@ -39,6 +41,15 @@ $siteGroup = (string) ($_GET['site_group'] ?? 'user');
 $allowedSiteGroups = ['user', 'admin', 'settings'];
 if (!in_array($siteGroup, $allowedSiteGroups, true)) {
     $siteGroup = 'user';
+}
+$manualTemplateMode = (string) ($_GET['manual'] ?? '') === '1';
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    if ($tab === 'site' && !$manualTemplateMode) {
+        admin_notification_redirect('notifications.php?tab=' . ($siteGroup === 'settings' ? 'delivery' : 'rules'));
+    }
+    if ($tab === 'email' && $emailGroup !== 'bulk') {
+        admin_notification_redirect('notifications.php?tab=' . ($emailGroup === 'settings' ? 'delivery' : 'rules'));
+    }
 }
 
 function admin_notification_types(): array
@@ -95,7 +106,7 @@ function admin_notification_settings_schema(): array
             'items' => [
                 ['key' => 'notif_history_per_page', 'type' => 'number', 'label' => 'Geçmiş Sayfa Başına', 'help' => 'Admin geçmiş tablosunda her sayfada gösterilecek kayıt sayısı.', 'default' => '10', 'min' => 5, 'max' => 100],
                 ['key' => 'notif_history_message_preview', 'type' => 'number', 'label' => 'Mesaj Önizleme Uzunluğu', 'help' => 'Geçmiş tablosunda mesaj metninin kaç karakter görüneceği.', 'default' => '140', 'min' => 40, 'max' => 500],
-                ['key' => 'notif_retention_days', 'type' => 'number', 'label' => 'Saklama Süresi Gün', 'help' => 'Ayar kaydedildiğinde bu günden eski bildirimler silinir. 0 sınırsız saklar.', 'default' => '30', 'min' => 0, 'max' => 3650],
+                ['key' => 'notif_retention_days', 'type' => 'number', 'label' => 'Saklama Süresi Gün', 'help' => '0 sınırsızdır. Eski bildirimler ayrı geçmiş temizliği işlemiyle silinir; ayar kaydı geçmişi silmez.', 'default' => '30', 'min' => 0, 'max' => 3650],
             ],
         ],
         'events' => [
@@ -120,6 +131,15 @@ function admin_notification_settings_schema(): array
                 ['key' => 'notif_welcome_msg', 'type' => 'textarea', 'label' => 'Site İçi Hoş Geldin Mesajı', 'help' => 'Yeni üyeye bildirim merkezinde gösterilecek metin. E-posta metninden ayrıdır.', 'default' => 'Aramıza hoş geldiniz! Kuralları okumayı unutmayın.'],
             ],
         ],
+        'welcome_private_message' => [
+            'title' => 'Otomatik Hoş Geldin Özel Mesajı',
+            'description' => 'Yeni üyeye Mesajlar kutusunda yanıtlayabileceği bir hoş geldin mesajı gönderir. Onay bekleyen üyeler mesajı giriş yapabildiklerinde görür.',
+            'items' => [
+                ['key' => 'notif_welcome_pm_enabled', 'type' => 'bool', 'label' => 'Hoş Geldin Özel Mesajı Gönder', 'help' => 'Yeni kayıtlarda otomatik gönderilir. Hoş geldin e-postası ve zil bildiriminden bağımsız çalışır.', 'default' => '0'],
+                ['key' => 'notif_welcome_pm_sender_id', 'type' => 'user', 'label' => 'Gönderen Hesap', 'help' => 'Kullanıcı adını arayıp listeden seçin. Üyenin yanıtları bu hesaba gelir.', 'default' => '0', 'min' => 0, 'max' => 2147483647],
+                ['key' => 'notif_welcome_pm_body', 'type' => 'textarea', 'label' => 'Hoş Geldin Özel Mesaj Metni', 'help' => 'En fazla 4000 karakter. {{username}} üyenin adı, {{site_name}} site adı ile değiştirilir. Yalnızca yeni kayıtlara gönderilir.', 'default' => \App\Modules\Messages\Services\WelcomeMessageService::DEFAULT_BODY, 'maxlength' => 4000],
+            ],
+        ],
     ];
 }
 
@@ -136,6 +156,9 @@ function admin_notification_bool(array $settings, string $key, string $default =
 
 function admin_notification_redirect(string $location, int $status = 303): never
 {
+    if (($_POST['_center_test_context'] ?? '') === '1') {
+        $location = admin_notification_center_editor_url((string) ($_POST['content_kind'] ?? ''), (string) ($_POST['content_key'] ?? ''), (string) ($_POST['content_channel'] ?? ''));
+    }
     header('Location: ' . $location, true, $status);
     exit;
 }
@@ -179,7 +202,7 @@ function admin_notification_save_value(array $item, array $source): string
     }
 
     $value = trim((string) ($source[$key] ?? ($item['default'] ?? '')));
-    if ($item['type'] === 'number') {
+    if (in_array($item['type'], ['number', 'user'], true)) {
         $min = (int) ($item['min'] ?? 0);
         $max = (int) ($item['max'] ?? 999999);
         return (string) max($min, min($max, (int) $value));
@@ -580,11 +603,19 @@ function admin_notification_save_setting_values(PDO $pdo, array $values): void
     $stmt = $pdo->prepare("INSERT INTO admin_settings (setting_key, setting_value, created_at, updated_at)
         VALUES (?, ?, NOW(), NOW())
         ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()");
-    foreach ($values as $key => $value) {
-        $stmt->execute([(string) $key, (string) $value]);
+    $ownsTransaction = !$pdo->inTransaction();
+    if ($ownsTransaction) $pdo->beginTransaction();
+    try {
+        foreach ($values as $key => $value) {
+            $stmt->execute([(string) $key, (string) $value]);
+        }
+        if ($ownsTransaction) $pdo->commit();
+    } catch (Throwable $exception) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $exception;
     }
 
-    invalidateAdminSettingsCache();
+    invalidateAdminSettingsCache($pdo);
     try {
         $freshSettings = getAdminSettings($pdo);
         foreach ($values as $key => $value) {
@@ -874,6 +905,12 @@ function admin_notifications_clear_all(PDO $pdo): int
 }
 
 $adminSettings = function_exists('getAdminSettings') && $pdo ? getAdminSettings($pdo) : [];
+$welcomePmSenderName = '';
+if ($pdo && $tab === 'site' && $siteGroup === 'settings' && (int) ($adminSettings['notif_welcome_pm_sender_id'] ?? 0) > 0) {
+    $senderStmt = $pdo->prepare('SELECT username FROM users WHERE id = ?');
+    $senderStmt->execute([(int) $adminSettings['notif_welcome_pm_sender_id']]);
+    $welcomePmSenderName = (string) ($senderStmt->fetchColumn() ?: '');
+}
 $settingsSchema = admin_notification_settings_schema();
 $flatSettingsSchema = admin_notification_flat_settings_schema();
 $emailSettingsSchema = admin_notification_email_settings_schema();
@@ -965,7 +1002,11 @@ $adminRegistrationSiteVariables = function_exists('usersAdminRegistrationSiteAll
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     $action = (string) ($_POST['action'] ?? '');
+    $drawerRequest = $notificationDrawerMode && in_array($action, ['save_content', 'reset_content', 'test_content'], true) && adminIsAjaxRequest();
     if (!verify_csrf_token($_POST['_token'] ?? '')) {
+        if ($drawerRequest) {
+            sendJsonResponse(419, false, 'Güvenlik doğrulaması başarısız.', [], 'csrf_token_invalid');
+        }
         if (in_array($action, ['delete', 'clear_all'], true)) {
             adminLogCleanupRespond(false, 'Güvenlik doğrulaması başarısız.', 'notifications.php?tab=history', 403);
         }
@@ -974,7 +1015,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         admin_notification_redirect('notifications.php?tab=' . $tab);
     }
 
+    $completeContentOperation = static function (string $message, string $location) use ($drawerRequest): never {
+        if ($drawerRequest) {
+            sendJsonResponse(200, true, $message);
+        }
+        flash('success', $message);
+        admin_notification_redirect($location);
+    };
+
     try {
+        if ($action === 'test_content') {
+            $_POST['_center_test_context'] = '1';
+            $recipientStmt = $pdo->prepare('SELECT email FROM users WHERE id=?');
+            $recipientStmt->execute([$currentUserId]);
+            $_POST = array_replace($_POST, admin_notification_center_test_post($_POST, $adminSettings, notificationTemplateList($pdo), (string) $recipientStmt->fetchColumn()));
+            $action = (string) $_POST['action'];
+        }
+        if ($action === 'reset_content') {
+            $returnUrl = admin_notification_center_save_content($pdo, admin_notification_center_default_content_source($_POST, $adminSettings), $adminSettings);
+            $completeContentOperation('Bu kanalın metni varsayılana döndürüldü. Kanal seçimleri ve gönderen hesap korundu.', $returnUrl);
+        }
+        if ($action === 'purge_expired_notifications') {
+            $days = admin_notification_int($adminSettings, 'notif_retention_days', 30, 0, 3650);
+            adminRunLogCleanup($pdo, [
+                'action_type' => 'notification_records_deleted', 'scope' => 'all', 'allowed_scopes' => ['all'],
+                'permission' => 'notifications.manage', 'permission_message' => 'Bildirimleri yönetme izni gerekli.',
+                'redirect_url' => 'notifications.php?tab=delivery', 'source' => 'notification_retention', 'activity_subject' => 'notifications',
+                'delete' => static fn (PDO $connection): int => (new \App\Modules\Notifications\Services\NotificationRetentionService())->purge($connection, $days),
+                'context' => ['action' => 'purge_expired_notifications', 'retention_days' => $days],
+                'success_message' => static fn (int $deleted): string => $deleted > 0 ? $deleted . ' eski bildirim ve bağlı kayıtları temizlendi.' : 'Temizlenecek eski bildirim bulunmuyor.',
+            ]);
+        }
+        if ($action === 'save_channels') {
+            admin_notification_center_save_channels($pdo, $_POST, $adminSettings);
+            flash('success', 'Gönderim kanalları kaydedildi.');
+            admin_notification_redirect('notifications.php?tab=rules');
+        }
+        if ($action === 'save_content') {
+            $returnUrl = admin_notification_center_save_content($pdo, $_POST, $adminSettings);
+            $completeContentOperation('Bildirim içeriği kaydedildi. Gönderim kanalları korundu.', $returnUrl);
+        }
+        if ($action === 'save_infrastructure') {
+            $values = [];
+            foreach ($flatSettingsSchema as $item) {
+                if (in_array($item['key'], ['notif_welcome_enabled', 'notif_welcome_msg', 'notif_system_sender', 'notif_welcome_pm_enabled', 'notif_welcome_pm_sender_id', 'notif_welcome_pm_body'], true)) continue;
+                $values[$item['key']] = admin_notification_save_value($item, $_POST);
+            }
+            foreach (array_merge($emailSettingsSchema, [['key' => 'account_email_system_enabled', 'type' => 'bool', 'default' => '1']]) as $item) {
+                $values[$item['key']] = admin_notification_save_value($item, $_POST);
+            }
+            if ($values['notif_email_channel_ready'] === '1' && !notificationTemplateEmailSchemaReady($pdo)) {
+                throw new InvalidArgumentException('E-posta kuyruğu açılmadan önce Veritabanı Senkronizasyonu çalıştırılmalı.');
+            }
+            admin_notification_save_setting_values($pdo, $values);
+            flash('success', 'Altyapı ve görünüm ayarları kaydedildi.');
+            admin_notification_redirect('notifications.php?tab=delivery');
+        }
         if (in_array($action, ['save_site_settings', 'send_admin_registration_site_test', 'reset_admin_registration_site_template'], true)) {
             if ($action === 'reset_admin_registration_site_template') {
                 $adminRegistrationDefaults = function_exists('usersAdminRegistrationSiteTemplateDefaults')
@@ -1026,8 +1122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                     ]
                 );
 
-                flash('success', 'Admin kayıt bildirimi testi kendi hesabınıza gönderildi.');
-                admin_notification_redirect('notifications.php?tab=site#admin-registration-site');
+                $completeContentOperation('Admin kayıt bildirimi testi kendi hesabınıza gönderildi.', 'notifications.php?tab=site#admin-registration-site');
             }
 
             $siteSettings = admin_notification_admin_registration_site_setting_values($adminRegistrationSiteInput, $adminRegistrationEnabled);
@@ -1050,7 +1145,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
             $message = trim((string) ($_POST['message'] ?? ''));
             $type = trim((string) ($_POST['type'] ?? ($adminSettings['notif_default_type'] ?? 'info')));
             $link = trim((string) ($_POST['link'] ?? ''));
-            $targetUserId = trim((string) ($_POST['target_user_id'] ?? ''));
+            $userId = admin_notification_parse_target_user_id($_POST['target_user_id'] ?? '');
             $defaultLink = trim((string) ($adminSettings['notif_default_link'] ?? ''));
             $maxTitleLength = admin_notification_int($adminSettings, 'notif_max_title_length', 120, 20, 255);
             $maxMessageLength = admin_notification_int($adminSettings, 'notif_max_message_length', 800, 80, 5000);
@@ -1070,14 +1165,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                 $type = 'info';
             }
 
-            $userId = null;
-            if ($targetUserId !== '') {
+            if ($userId !== null) {
                 if (!admin_notification_bool($adminSettings, 'notif_allow_direct_messages', '1')) {
                     throw new RuntimeException('Kullanıcıya özel bildirim gönderimi kapalı.');
                 }
-                $userId = (int) $targetUserId;
-                if ($userId <= 0) {
-                    throw new RuntimeException('Geçersiz Kullanıcı ID.');
+                $target = $pdo->prepare('SELECT 1 FROM users WHERE id = ?');
+                $target->execute([$userId]);
+                if (!$target->fetchColumn()) {
+                    throw new InvalidArgumentException('Hedef kullanıcı bulunamadı.');
                 }
             } elseif (!admin_notification_bool($adminSettings, 'notif_allow_global_broadcasts', '1')) {
                 throw new RuntimeException('Genel yayın gönderimi kapalı. Bir hedef kullanıcı ID girin.');
@@ -1153,7 +1248,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
             }
             $channelRedirect = $channel === 'email'
                 ? 'notifications.php?tab=email&email_group=events'
-                : 'notifications.php?tab=site';
+                : 'notifications.php?tab=site&manual=1';
             if ($templateKey === '') {
                 throw new RuntimeException('Bildirim metni anahtarı eksik.');
             }
@@ -1226,8 +1321,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                     ]
                 );
 
-                flash('success', 'Test bildirimi kendi hesabınıza gönderildi.');
-                admin_notification_redirect('notifications.php?tab=site#' . admin_notification_template_anchor($templateKey));
+                $completeContentOperation('Test bildirimi kendi hesabınıza gönderildi.', 'notifications.php?tab=site#' . admin_notification_template_anchor($templateKey));
             }
 
             if ($action === 'send_email_test') {
@@ -1241,8 +1335,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                     throw new RuntimeException('Olay e-posta testi gönderilemedi.' . ($detail !== '' ? ' ' . $detail : ''));
                 }
 
-                flash('success', 'Test e-postası admin hesabınızın e-posta adresine gönderildi.');
-                admin_notification_redirect('notifications.php?tab=email&email_group=events#' . admin_notification_template_anchor($templateKey));
+                $completeContentOperation('Test e-postası admin hesabınızın e-posta adresine gönderildi.', 'notifications.php?tab=email&email_group=events#' . admin_notification_template_anchor($templateKey));
             }
 
             $saved = notificationTemplateSave($pdo, $templateKey, $templateInput);
@@ -1261,12 +1354,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                 $settingValues[$settingItem['key']] = $value;
                 $adminSettings[$settingItem['key']] = $value;
             }
+            \App\Modules\Messages\Services\WelcomeMessageService::validateSettings($pdo, $settingValues);
             admin_notification_save_setting_values($pdo, $settingValues);
-
-            $retentionDays = admin_notification_int($adminSettings, 'notif_retention_days', 30, 0, 3650);
-            if ($retentionDays > 0) {
-                $pdo->exec("DELETE FROM notifications WHERE created_at < DATE_SUB(NOW(), INTERVAL {$retentionDays} DAY)");
-            }
 
             flash('success', 'Site içi bildirim ayarları kaydedildi.');
             admin_notification_redirect('notifications.php?tab=site&site_group=settings');
@@ -1369,8 +1458,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                 throw new RuntimeException('Hesap e-posta testi gönderilemedi.' . ($detail !== '' ? ' ' . $detail : ''));
             }
 
-            flash('success', 'Hesap e-posta testi gönderildi: ' . $recipient);
-            admin_notification_redirect('notifications.php?tab=email&email_group=account#' . admin_notification_account_email_anchor($accountTemplateKey));
+            $completeContentOperation('Hesap e-posta testi gönderildi: ' . $recipient, 'notifications.php?tab=email&email_group=account#' . admin_notification_account_email_anchor($accountTemplateKey));
         }
 
         if (in_array($action, ['save_admin_email_template', 'send_admin_email_test'], true)) {
@@ -1429,11 +1517,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
                 throw new RuntimeException('Yönetici e-posta testi gönderilemedi.' . ($detail !== '' ? ' ' . $detail : ''));
             }
 
-            flash('success', 'Yönetici e-posta testi gönderildi: ' . $recipient);
-            admin_notification_redirect('notifications.php?tab=email&email_group=admin#admin-email-' . rawurlencode($adminTemplateKey));
+            $completeContentOperation('Yönetici e-posta testi gönderildi: ' . $recipient, 'notifications.php?tab=email&email_group=admin#admin-email-' . rawurlencode($adminTemplateKey));
         }
     } catch (Throwable $e) {
-        flash('error', 'İşlem başarısız: ' . safeErrorMessage($e));
+        $failureMessage = (in_array($action, ['create', 'save_settings', 'save_channels', 'save_content', 'reset_content', 'test_content', 'save_infrastructure'], true) || ($_POST['_center_test_context'] ?? '') === '1') && !($e instanceof PDOException) && ($e instanceof InvalidArgumentException || $e instanceof RuntimeException && $action !== 'save_settings')
+            ? $e->getMessage()
+            : safeErrorMessage($e);
+        if ($drawerRequest) {
+            $errorCode = match ($action) {
+                'save_content' => 'notification_save_failed',
+                'reset_content' => 'notification_reset_failed',
+                default => 'notification_test_failed',
+            };
+            sendJsonResponse(422, false, $failureMessage, [], $errorCode);
+        }
+        flash('error', 'İşlem başarısız: ' . $failureMessage);
         $failureFragment = '';
         if (in_array($action, ['save_site_settings', 'send_admin_registration_site_test', 'reset_admin_registration_site_template'], true)) {
             $failureFragment = '#admin-registration-site';
@@ -1453,6 +1551,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
         $failureTarget = $tab === 'email'
             ? 'notifications.php?tab=email&email_group=' . rawurlencode($emailGroup)
             : 'notifications.php?tab=' . $tab;
+        if ($action === 'save_settings') {
+            $failureTarget = 'notifications.php?tab=delivery';
+        }
+        if ($action === 'save_channels') {
+            $failureTarget = 'notifications.php?tab=rules';
+        }
+        if ($action === 'save_infrastructure') {
+            $failureTarget = 'notifications.php?tab=delivery';
+        }
+        if (in_array($action, ['save_content', 'reset_content', 'test_content'], true)) {
+            $failureTarget = admin_notification_center_editor_url((string) ($_POST['content_kind'] ?? ''), (string) ($_POST['content_key'] ?? ''), (string) ($_POST['content_channel'] ?? ''));
+        }
+        if ($manualTemplateMode && $tab === 'site') {
+            $failureTarget = 'notifications.php?tab=site&manual=1';
+        }
         admin_notification_redirect($failureTarget . $failureFragment);
     }
 }
@@ -1647,8 +1760,14 @@ if ($pdo && $tab === 'history') {
 $successMsg = get_flash('success');
 $errorMsg = get_flash('error');
 require_once __DIR__ . '/header.php';
+if ($manualTemplateMode && $tab === 'site') {
+    $automaticKeys = array_keys((new \App\Modules\Notifications\Services\NotificationPreferenceService())->eventDefinitions());
+    $notificationTemplates = array_values(array_filter($notificationTemplates, static fn (array $template): bool => !in_array((string) $template['template_key'], $automaticKeys, true)));
+}
 $csrfToken = csrf_token();
 ?>
+<link rel="stylesheet" href="<?= asset_url('admin/assets/notification-workspace.css', $baseUri) ?>">
+<link rel="stylesheet" href="<?= asset_url('admin/assets/notification-compact.css', $baseUri) ?>">
 
 <?php if ($successMsg): ?>
 <?= adminRenderAlert('', 'success', [
@@ -1672,10 +1791,10 @@ $csrfToken = csrf_token();
     'html' => '<span class="notification-flash-icon"><i class="bi bi-exclamation-triangle"></i></span><span class="notification-flash-copy"><strong>İşlem tamamlanamadı</strong><span>' . htmlspecialchars($errorMsg) . '</span></span>',
 ]) ?>
 <?php endif; ?>
-<div class="notifications-page">
-    <?= adminRenderPageHero('bi-bell', 'Bildirim merkezi', 'Bildirim Merkezi', 'Tüm kullanıcılara duyuru yapın, gönderim kurallarını yönetin ve bildirim deneyimini tek merkezden ayarlayın.', [], [
+<div class="notifications-page<?= $tab === 'email' && $emailGroup === 'bulk' ? ' is-bulk-center is-broadcast-center' : '' ?><?= $tab === 'history' ? ' is-history-center' : '' ?><?= $manualTemplateMode ? ' is-manual-templates' : '' ?>">
+    <?= adminRenderPageHero('bi-bell', 'Bildirim merkezi', 'Bildirim Merkezi', 'Olayı seçin, gönderim kanalını belirleyin. Metinler ve teknik ayarlar ayrı yerlerde.', [], [
         'tag' => 'div',
-        'actions_html' => '<div class="notif-stats" aria-label="Bildirim özeti">'
+        'actions_html' => $tab !== 'history' ? '' : '<div class="notif-stats" aria-label="Bildirim özeti">'
             . '<div class="notif-stat"><strong>' . (int) $notificationStats['total'] . '</strong><span>Toplam</span></div>'
             . '<div class="notif-stat"><strong>' . (int) $notificationStats['global'] . '</strong><span>Genel yayın</span></div>'
             . '<div class="notif-stat"><strong>' . (int) $notificationStats['direct'] . '</strong><span>Özel hedef</span></div>'
@@ -1684,26 +1803,25 @@ $csrfToken = csrf_token();
     ]) ?>
 
     <div class="notif-tabs">
+        <a href="notifications.php?tab=rules" class="ui-admin-btn <?= in_array($tab, ['rules', 'content'], true) ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>"><i class="bi bi-grid-3x3-gap"></i> Otomatik bildirimler</a>
+        <a href="notifications.php?tab=new" class="ui-admin-btn <?= $tab === 'new' || $manualTemplateMode ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>"><i class="bi bi-send"></i> Toplu Site İçi Bildirim</a>
+        <a href="notifications.php?tab=email&amp;email_group=bulk" class="ui-admin-btn <?= $tab === 'email' && $emailGroup === 'bulk' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>"><i class="bi bi-envelope-paper"></i> Toplu e-posta</a>
         <a href="notifications.php?tab=history" class="ui-admin-btn <?= $tab === 'history' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>">
-            <i class="bi bi-clock-history"></i> Geçmiş Bildirimler
+            <i class="bi bi-clock-history"></i> Gönderim geçmişi
         </a>
-        <a href="notifications.php?tab=new" class="ui-admin-btn <?= $tab === 'new' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>">
-            <i class="bi bi-send-plus"></i> Yeni Bildirim Gönder
-        </a>
-        <a href="notifications.php?tab=site" class="ui-admin-btn <?= $tab === 'site' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>">
-            <i class="bi bi-bell"></i> Site İçi Bildirimleri
-        </a>
-        <a href="notifications.php?tab=email" class="ui-admin-btn <?= $tab === 'email' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>">
-            <i class="bi bi-envelope-paper"></i> E-Posta Bildirimleri
-        </a>
+        <a href="notifications.php?tab=delivery" class="ui-admin-btn <?= $tab === 'delivery' ? 'ui-admin-btn-primary' : 'ui-admin-btn-outline' ?>"><i class="bi bi-sliders"></i> Altyapı ve görünüm</a>
     </div>
+
+    <?php if ($tab === 'rules'): require __DIR__ . '/partials/notification-rules.php'; endif; ?>
+    <?php if ($tab === 'content'): require __DIR__ . '/partials/notification-content.php'; endif; ?>
+    <?php if ($tab === 'delivery'): require __DIR__ . '/partials/notification-infrastructure.php'; endif; ?>
 
     <?php if ($tab === 'new'): ?>
         <div class="notif-card">
             <div class="notif-card-header">
                 <div>
-                    <h3>Yeni Bildirim Oluştur</h3>
-                    <p>Gönderim limitleri ve link güvenliği Bildirim Ayarları sekmesindeki kurallara göre uygulanır.</p>
+                    <h3>Toplu Site İçi Bildirim</h3>
+                    <p>Alıcıları belirleyin, içeriği hazırlayın ve önizleyip gönderin. <a href="notifications.php?tab=site&amp;manual=1">Kayıtlı metinler</a></p>
                 </div>
                 <div class="notif-toolbar-badges">
                     <?= admin_notification_route_badges('site', [
@@ -1716,14 +1834,15 @@ $csrfToken = csrf_token();
                     <?php endif; ?>
                 </div>
             </div>
-            <form method="POST" action="notifications.php?tab=new" class="ui-admin-form" data-live-template-preview="1" data-channel-preview="site" data-template-key="__new">
+            <div class="notification-broadcast-audience"><i class="bi bi-people" aria-hidden="true"></i><div><strong>Alıcılar</strong><span data-site-audience>Tüm kullanıcılar · site içi bildirim merkezinde görünür</span></div><span class="notification-broadcast-channel">Site içi bildirim</span></div>
+            <form method="POST" action="notifications.php?tab=new" class="ui-admin-form notification-broadcast-composer" data-live-template-preview="1" data-channel-preview="site" data-template-key="__new" data-site-broadcast-form>
                 <input type="hidden" name="_token" value="<?= htmlspecialchars($csrfToken) ?>">
                 <input type="hidden" name="action" value="create">
 
-                <div class="notif-form-grid">
+                <div class="notification-broadcast-editor"><div class="notification-broadcast-section"><div><h4>İçerik</h4><small>Başlık ve kullanıcı mesajı</small></div></div><div class="notif-form-grid">
                     <?php if (!empty($composerTemplates)): ?>
                         <div class="notif-form-wide">
-                            <label class="ui-admin-form-label">Kayıtlı Metin</label>
+                            <label for="notificationTemplatePicker" class="ui-admin-form-label">Kayıtlı Metin</label>
                             <select id="notificationTemplatePicker" class="ui-admin-form-control">
                                 <option value="">Kayıtlı metin kullanma</option>
                                 <?php foreach ($composerTemplates as $template): ?>
@@ -1734,43 +1853,50 @@ $csrfToken = csrf_token();
                         </div>
                     <?php endif; ?>
                     <div>
-                        <label class="ui-admin-form-label">Başlık <span class="ui-admin-required">*</span></label>
-                        <input type="text" name="title" class="ui-admin-form-control" required maxlength="<?= (int) $maxTitleLength ?>" placeholder="Örn: Sistem Bakımı">
+                        <label for="siteBroadcastTitle" class="ui-admin-form-label">Başlık <span class="ui-admin-required" aria-hidden="true">*</span></label>
+                        <input id="siteBroadcastTitle" type="text" name="title" class="ui-admin-form-control" required maxlength="<?= (int) $maxTitleLength ?>" placeholder="Örn: Sistem Bakımı">
                         <small class="notif-help">Maksimum <?= (int) $maxTitleLength ?> karakter.</small>
                     </div>
                     <div>
-                        <label class="ui-admin-form-label">Bildirim Tipi</label>
-                        <select name="type" class="ui-admin-form-control">
+                        <label for="siteBroadcastType" class="ui-admin-form-label">Bildirim Tipi</label>
+                        <select id="siteBroadcastType" name="type" class="ui-admin-form-control">
                             <?php foreach (admin_notification_types() as $typeKey => $typeMeta): ?>
                                 <option value="<?= htmlspecialchars($typeKey) ?>" <?= $defaultType === $typeKey ? 'selected' : '' ?>><?= htmlspecialchars($typeMeta['label']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
                     <div>
-                        <label class="ui-admin-form-label">Hedef Kullanıcı ID</label>
-                        <input type="number" name="target_user_id" class="ui-admin-form-control" placeholder="Boş bırakılırsa genel yayın">
-                        <small class="notif-help">Boş bırakılırsa tüm kullanıcılara görünür.</small>
+                        <label for="siteBroadcastTarget" class="ui-admin-form-label">Hedef Kullanıcı ID</label>
+                        <input id="siteBroadcastTarget" type="text" inputmode="numeric" pattern="0*[1-9][0-9]*" name="target_user_id" class="ui-admin-form-control" placeholder="Boş bırakılırsa genel yayın" aria-describedby="siteBroadcastTargetHelp">
+                        <small id="siteBroadcastTargetHelp" class="notif-help">Yalnızca rakam girin. Alan boşsa bildirim tüm kullanıcılara görünür.</small>
                     </div>
                     <div>
-                        <label class="ui-admin-form-label">Bağlantı</label>
-                        <input type="text" name="link" class="ui-admin-form-control" value="<?= htmlspecialchars($defaultLink) ?>" placeholder="/konu/ornek-baslik-123 veya https://...">
+                        <label for="siteBroadcastLink" class="ui-admin-form-label">Bağlantı</label>
+                        <input id="siteBroadcastLink" type="text" name="link" class="ui-admin-form-control" value="<?= htmlspecialchars($defaultLink) ?>" placeholder="/konu/ornek-baslik-123 veya https://...">
                         <small class="notif-help">Boş bırakılırsa ayarlardaki varsayılan link kullanılır.</small>
                     </div>
                     <div class="notif-form-wide">
-                        <label class="ui-admin-form-label">Mesaj İçeriği <span class="ui-admin-required">*</span></label>
-                        <textarea name="message" class="ui-admin-form-control" rows="5" required maxlength="<?= (int) $maxMessageLength ?>" placeholder="Bildirim içeriğini buraya yazın..."></textarea>
+                        <label for="siteBroadcastMessage" class="ui-admin-form-label">Mesaj İçeriği <span class="ui-admin-required" aria-hidden="true">*</span></label>
+                        <textarea id="siteBroadcastMessage" name="message" class="ui-admin-form-control" rows="5" required maxlength="<?= (int) $maxMessageLength ?>" placeholder="Bildirim içeriğini buraya yazın..."></textarea>
                         <small class="notif-help">Maksimum <?= (int) $maxMessageLength ?> karakter.</small>
                     </div>
                 </div>
 
                 <div class="notif-form-footer notif-composer-actions">
-                    <button type="button" class="ui-admin-btn ui-admin-btn-outline" data-notification-preview-open>
-                        <i class="bi bi-eye"></i> Önizleme
-                    </button>
                     <button type="submit" class="ui-admin-btn ui-admin-btn-primary" <?= admin_notification_bool($adminSettings, 'notif_center_enabled', '1') ? '' : 'disabled' ?>>
-                        <i class="bi bi-send"></i> Bildirimi Gönder
+                        <i class="bi bi-send"></i> Gönderimi Başlat
                     </button>
                 </div>
+                </div>
+                <aside class="notification-broadcast-preview" aria-label="Site içi bildirim önizlemesi">
+                    <div class="notification-broadcast-section"><div><h4>Birebir Önizleme</h4><small data-site-preview-recipient>Tüm kullanıcılar</small></div></div>
+                    <div class="notification-site-preview-card">
+                        <div class="notification-site-preview-brand"><i class="bi bi-bell" aria-hidden="true"></i> <?= htmlspecialchars((string) ($adminSettings['site_name'] ?? 'Türk Mod')) ?><span>Şimdi</span></div>
+                        <strong data-site-preview-title>Bildirim başlığı</strong>
+                        <p data-site-preview-message>İçeriği yazdığınızda bildirim burada görünür.</p>
+                        <span data-site-preview-link hidden></span>
+                    </div>
+                </aside>
             </form>
         </div>
     <?php endif; ?>
@@ -1803,8 +1929,8 @@ $csrfToken = csrf_token();
         ?>
             <?= adminRenderLogTableOpen([
                 'wrapper_class' => 'ui-admin-table-wrapper ui-table-wrap ui-surface admin-log-table-wrap',
-                'table_class' => 'ui-admin-table admin-log-table',
-                'table_attrs' => ['aria-label' => 'Gönderilmiş bildirimler'],
+                'table_class' => 'ui-admin-table admin-log-table admin-log-card-table',
+                'table_attrs' => ['role' => 'table', 'aria-label' => 'Gönderilmiş bildirimler'],
             ]) ?>
                     <thead>
                         <tr>
@@ -1815,7 +1941,7 @@ $csrfToken = csrf_token();
                             <th class="notif-action-cell">İşlem</th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                         <?php if (empty($notifications)): ?>
                         <?= adminRenderTableEmptyRow(5, [
                             'icon' => 'bi-inbox',
@@ -1830,12 +1956,12 @@ $csrfToken = csrf_token();
                                     $priority = $typeMeta['class'] === 'error' ? 'high' : (in_array($typeMeta['class'], ['warning', 'system'], true) ? 'medium' : 'normal');
                                     $priorityLabel = $priority === 'high' ? 'Yüksek öncelik' : ($priority === 'medium' ? 'Orta öncelik' : 'Normal');
                                 ?>
-                                <tr class="notif-row-priority-<?= htmlspecialchars($priority) ?>">
-                                    <td>#<?= (int) $notification['id'] ?></td>
-                                    <td class="notif-target-cell">
+                                <tr role="row" class="notif-row-priority-<?= htmlspecialchars($priority) ?>">
+                                    <td role="cell">#<?= (int) $notification['id'] ?></td>
+                                    <td role="cell" class="notif-target-cell">
                                         <?= admin_notification_history_target_badges($notification) ?>
                                     </td>
-                                    <td>
+                                    <td role="cell">
                                         <div class="notif-message-line">
                                             <i class="bi <?= htmlspecialchars($typeMeta['icon']) ?> type-<?= htmlspecialchars($typeMeta['class']) ?> notif-type-icon"></i>
                                             <div>
@@ -1848,14 +1974,14 @@ $csrfToken = csrf_token();
                                             </div>
                                         </div>
                                     </td>
-                                    <td class="notif-date-cell"><?= date('d.m.Y H:i', strtotime((string) $notification['created_at'])) ?></td>
-                                    <td class="notif-action-cell">
+                                    <td role="cell" class="notif-date-cell"><?= date('d.m.Y H:i', strtotime((string) $notification['created_at'])) ?></td>
+                                    <td role="cell" class="notif-action-cell">
                                         <form method="POST" action="notifications.php?tab=history" class="ui-admin-inline-form">
                                             <input type="hidden" name="_token" value="<?= htmlspecialchars($csrfToken) ?>">
                                             <input type="hidden" name="action" value="delete">
                                             <input type="hidden" name="id" value="<?= (int) $notification['id'] ?>">
-                                            <button type="submit" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-danger notif-delete-btn" title="Sil">
-                                                <i class="bi bi-trash"></i>
+                                            <button type="submit" class="ui-admin-btn ui-admin-btn-sm ui-admin-btn-danger notif-delete-btn" title="Sil" aria-label="<?= (int) $notification['id'] ?> numaralı bildirimi sil">
+                                                <i class="bi bi-trash" aria-hidden="true"></i>
                                             </button>
                                         </form>
                                     </td>
@@ -1886,8 +2012,8 @@ $csrfToken = csrf_token();
         <div class="notification-template-page notification-channel-page">
             <div class="notification-template-toolbar notification-channel-toolbar">
                 <div>
-                    <h3><i class="bi bi-bell"></i> Site İçi Bildirimleri</h3>
-                    <p>Kullanıcı bildirim merkezi, üst menü ve otomatik olay akışında gösterilecek kısa metinleri yönetin.</p>
+                    <h3><i class="bi bi-file-earmark-text"></i> Manuel bildirim metinleri</h3>
+                    <p>Gönderim formunda kullanacağınız hazır metinleri yönetin. Otomatik gönderim seçimleri olay tablosundadır.</p>
                 </div>
                 <div class="notif-toolbar-badges">
                     <span class="notif-badge notif-badge-global"><?= (int) count($notificationTemplates) ?> kayıt</span>
@@ -2043,7 +2169,7 @@ $csrfToken = csrf_token();
                             $anchor = admin_notification_template_anchor($templateKey);
                             $variables = array_values((array) ($template['variables'] ?? []));
                         ?>
-                        <form id="<?= htmlspecialchars($anchor) ?>" method="POST" action="notifications.php?tab=site&amp;site_group=user#<?= htmlspecialchars($anchor) ?>" class="notification-template-card notification-channel-card ui-card" data-live-template-preview="1" data-channel-preview="site" data-template-key="<?= htmlspecialchars($templateKey) ?>" data-notification-status-card data-notification-status-group="site-templates">
+                        <form id="<?= htmlspecialchars($anchor) ?>" method="POST" action="notifications.php?tab=site&amp;site_group=user&amp;manual=1#<?= htmlspecialchars($anchor) ?>" class="notification-template-card notification-channel-card ui-card" data-live-template-preview="1" data-channel-preview="site" data-template-key="<?= htmlspecialchars($templateKey) ?>" data-notification-status-card data-notification-status-group="site-templates">
                             <input type="hidden" name="_token" value="<?= htmlspecialchars($csrfToken) ?>">
                             <input type="hidden" name="channel" value="site">
                             <input type="hidden" name="template_key" value="<?= htmlspecialchars($templateKey) ?>">
@@ -2192,14 +2318,21 @@ $csrfToken = csrf_token();
                                                         </label>
                                                     </div>
                                                 <?php else: ?>
-                                                    <label class="notification-setting-label">
+                                                    <label class="notification-setting-label"<?= $item['type'] === 'user' ? ' for="welcomePmSenderSearch"' : '' ?>>
                                                         <span>
                                                             <strong><?= htmlspecialchars($item['label']) ?></strong>
                                                             <span><?= htmlspecialchars($item['help']) ?></span>
                                                         </span>
                                                     </label>
-                                                    <?php if ($item['type'] === 'textarea'): ?>
-                                                        <textarea name="<?= htmlspecialchars($item['key']) ?>" class="ui-admin-form-control" rows="3"><?= htmlspecialchars($value) ?></textarea>
+                                                    <?php if ($item['type'] === 'user'): ?>
+                                                        <div class="notification-sender-picker" data-notification-sender-picker data-search-url="<?= htmlspecialchars($baseUri . '/admin/api/notification-senders.php', ENT_QUOTES, 'UTF-8') ?>">
+                                                            <input type="hidden" name="<?= htmlspecialchars($item['key']) ?>" value="<?= htmlspecialchars($value) ?>" data-sender-id>
+                                                            <input type="text" id="welcomePmSenderSearch" class="ui-admin-form-control" value="<?= htmlspecialchars($welcomePmSenderName, ENT_QUOTES, 'UTF-8') ?>" placeholder="Kullanıcı adı ara…" autocomplete="off" maxlength="60" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="welcomePmSenderResults" aria-describedby="welcomePmSenderStatus" data-sender-search>
+                                                            <div id="welcomePmSenderResults" class="notification-sender-results" role="listbox" aria-label="Gönderen hesapları" hidden data-sender-results></div>
+                                                            <p id="welcomePmSenderStatus" class="notif-help" role="status" data-sender-status><?= $welcomePmSenderName !== '' ? 'Seçili hesap: ' . htmlspecialchars($welcomePmSenderName, ENT_QUOTES, 'UTF-8') : 'Aramak için en az 2 harf yazın.' ?></p>
+                                                        </div>
+                                                    <?php elseif ($item['type'] === 'textarea'): ?>
+                                                        <textarea name="<?= htmlspecialchars($item['key']) ?>" class="ui-admin-form-control" rows="3"<?= isset($item['maxlength']) ? ' maxlength="' . (int) $item['maxlength'] . '"' : '' ?>><?= htmlspecialchars($value) ?></textarea>
                                                     <?php elseif ($item['type'] === 'select'): ?>
                                                         <select name="<?= htmlspecialchars($item['key']) ?>" class="ui-admin-form-control">
                                                             <?php foreach (($item['options'] ?? []) as $optionValue => $optionLabel): ?>
@@ -2236,7 +2369,7 @@ $csrfToken = csrf_token();
         <div class="notification-template-page notification-channel-page">
             <div class="notification-template-toolbar notification-channel-toolbar">
                 <div>
-                    <h3><i class="bi bi-envelope-paper"></i> E-Posta Bildirimleri</h3>
+                    <h3><i class="bi bi-envelope-paper"></i> Toplu e-posta</h3>
                     <p>E-posta konu satırı, gövde metni, önizleme ve kuyruk davranışını site içi metinden bağımsız yönetin.</p>
                 </div>
                 <span class="notif-badge <?= $isBulkEmailGroup ? (admin_notification_bool($adminSettings, 'notif_bulk_email_enabled', '1') ? 'notif-badge-global' : 'notif-badge-user') : (admin_notification_bool($adminSettings, 'notif_email_channel_ready', '0') ? 'notif-badge-global' : 'notif-badge-user') ?>"
@@ -2291,8 +2424,8 @@ $csrfToken = csrf_token();
                     <section class="bulk-email-workspace" data-bulk-email-root>
                         <div class="bulk-email-commandbar">
                             <div>
-                                <span class="bulk-email-kicker">Kampanya Stüdyosu</span>
-                                <h3>Üyelere toplu e-posta</h3>
+                                <span class="bulk-email-kicker">Alıcılar</span>
+                                <h3>Toplu e-posta</h3>
                             </div>
                             <div class="bulk-email-audience" title="Aktif, yasaklı olmayan ve geçerli e-posta adresi bulunan üyeler">
                                 <i class="bi bi-people"></i>
@@ -2396,7 +2529,7 @@ $csrfToken = csrf_token();
                             <input type="hidden" name="campaign_id" value="" data-bulk-campaign-id>
                             <div class="bulk-email-editor-panel">
                                 <div class="bulk-email-section-head">
-                                    <div><span>01</span><div><h4>İçerik</h4><small>Konu ve üye mesajı</small></div></div>
+                                    <div><div><h4>İçerik</h4><small>Konu ve üye mesajı</small></div></div>
                                     <span class="bulk-email-save-state" data-bulk-save-state>Yeni taslak</span>
                                 </div>
                                 <label class="ui-admin-form-label" for="bulkEmailSubject">E-posta konusu</label>
@@ -2420,7 +2553,7 @@ $csrfToken = csrf_token();
 
                             <div class="bulk-email-preview-panel">
                                 <div class="bulk-email-section-head">
-                                    <div><span>02</span><div><h4>Birebir Önizleme</h4><small data-bulk-preview-subject>Konu bekleniyor</small></div></div>
+                                    <div><div><h4>Birebir Önizleme</h4><small data-bulk-preview-subject>Konu bekleniyor</small></div></div>
                                     <div class="bulk-email-device-switch" role="group" aria-label="Önizleme genişliği">
                                         <button type="button" class="is-active" data-bulk-device="desktop" title="Masaüstü"><i class="bi bi-display"></i></button>
                                         <button type="button" data-bulk-device="mobile" title="Mobil"><i class="bi bi-phone"></i></button>
@@ -2438,7 +2571,7 @@ $csrfToken = csrf_token();
                                 <input type="hidden" name="_token" value="<?= htmlspecialchars($csrfToken) ?>">
                                 <input type="hidden" name="action" value="save_bulk_email_settings">
                                 <div class="bulk-email-section-head">
-                                    <div><span>03</span><div><h4>Gönderim ayarları</h4><small>Worker hızı ve yeniden deneme davranışı</small></div></div>
+                                    <div><div><h4>Gönderim ayarları</h4><small>Worker hızı ve yeniden deneme davranışı</small></div></div>
                                 </div>
                                 <div class="bulk-email-settings-grid">
                                     <?php foreach ($bulkEmailSettingsSchema as $item): ?>
@@ -3012,6 +3145,7 @@ $csrfToken = csrf_token();
 </div>
 
 <script type="application/json" id="adminNotificationsPageData"><?= json_encode([
+    'editorDrawer' => $notificationDrawerMode,
     'composerTemplates' => $composerTemplatePayload,
     'templatePreviewPayloads' => $templatePreviewPayloads,
     'accountEmailPreviewPayload' => $accountEmailPreviewPayload,
@@ -3030,6 +3164,18 @@ $csrfToken = csrf_token();
     ],
     'typeMeta' => admin_notification_types(),
 ], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT) ?: '{}' ?></script>
+<?php if ($tab === 'rules'): ?>
+<dialog id="notificationEditorDrawer" class="notification-editor-drawer" aria-labelledby="notificationEditorDrawerTitle">
+    <section class="notification-editor-drawer-shell">
+        <header class="notification-editor-drawer-head">
+            <div><small>Bildirim içeriği</small><h2 id="notificationEditorDrawerTitle">İçeriği düzenle</h2></div>
+            <button type="button" class="ui-admin-btn ui-admin-btn-ghost ui-admin-btn-sm" data-editor-drawer-close aria-label="Düzenleme panelini kapat" autofocus><i class="bi bi-x-lg" aria-hidden="true"></i></button>
+        </header>
+        <div class="notification-editor-drawer-loading" role="status" data-editor-drawer-loading>İçerik yükleniyor…</div>
+        <iframe class="notification-editor-drawer-frame" title="Bildirim içeriğini düzenle" data-editor-drawer-frame></iframe>
+    </section>
+</dialog>
+<?php endif; ?>
 <script src="<?= asset_url('admin/assets/notifications-page.js', $baseUri) ?>" defer></script>
 
 <?php require_once __DIR__ . '/footer.php'; ?>

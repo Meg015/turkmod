@@ -1715,12 +1715,15 @@ function adminSystemNotificationUnreadWhereSql(PDO $pdo, string $alias = 'n'): s
     return adminNotificationTargetUnreadWhereSql($pdo, $alias);
 }
 
-function adminSettingDefinitions(): array
+function adminSettingDefinitions(bool $refresh = false): array
 {
     // Performans (#20): Tanımlar saf sabit bir dizi olduğundan, her çağrıda ~1000
     // satırlık dizinin yeniden inşa edilmesini önlemek için istek içi memoizasyon.
     // adminSettingValue() gibi sık çağrılan yollar artık tekrar tekrar inşa etmez.
     static $cache = null;
+    if ($refresh) {
+        $cache = null;
+    }
     if ($cache !== null) {
         return $cache;
     }
@@ -3102,6 +3105,9 @@ function adminSettingDefinitions(): array
 
     $moduleRoot = dirname(__DIR__) . '/includes/src/Modules';
     foreach (glob($moduleRoot . '/*/module.php') ?: [] as $moduleFile) {
+        if ($refresh && function_exists('opcache_invalidate')) {
+            @opcache_invalidate($moduleFile, true);
+        }
         $moduleMetadata = require $moduleFile;
         $moduleConfig = is_array($moduleMetadata) && isset($moduleMetadata['config']) && is_array($moduleMetadata['config'])
             ? $moduleMetadata['config']
@@ -4036,9 +4042,11 @@ function adminSettingValue(?PDO $pdo, string $key, ?string $fallback = null): st
  * Invalidate all layers of the settings cache (in-memory, APCu, file).
  * Call after saveAdminSettings or any programmatic settings change.
  */
-function invalidateAdminSettingsCache(): void
+function invalidateAdminSettingsCache(?PDO $pdo = null): void
 {
-    \App\Core\AppSettings::instance($GLOBALS['pdo'] ?? null)->invalidate();
+    // Saving may introduce settings from an updated module whose old bytecode is still cached.
+    adminSettingDefinitions(true);
+    \App\Core\AppSettings::instance($pdo ?? ($GLOBALS['pdo'] ?? null))->invalidate();
 }
 
 function saveAdminSettings(?PDO $pdo, array $input): void

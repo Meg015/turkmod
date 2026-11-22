@@ -294,6 +294,7 @@ try {
             $notificationsUrl = function_exists('routePublicStaticUrl') ? routePublicStaticUrl('notifications') : rtrim((string) $baseUri, '/') . '/notifications';
             usersCreateWelcomeNotification($pdo, $newUserId, $settings, $notificationsUrl);
         }
+        (new \App\Modules\Messages\Services\WelcomeMessageService())->send($pdo, $newUserId, $settings, (string) $baseUri);
         try {
             $accountMailer = accountEmailService($pdo);
             $welcomeEmailSent = $accountMailer->send('welcome', $email, [

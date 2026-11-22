@@ -138,7 +138,9 @@ final class UserReportService
         $allowedStatuses = ['open', 'reviewing', 'resolved', 'rejected'];
         $where = [];
         $params = [];
-        if ($status !== '' && in_array($status, $allowedStatuses, true)) {
+        if ($status === 'active') {
+            $where[] = "r.status IN ('open', 'reviewing')";
+        } elseif (in_array($status, $allowedStatuses, true)) {
             $where[] = 'r.status = :status';
             $params['status'] = $status;
         }

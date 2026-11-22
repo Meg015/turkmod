@@ -158,7 +158,6 @@ function getScraperBotSettings(?PDO $pdo): array
         'bot_strip_scripts'     => '1',
         'bot_strip_iframes'     => '1',
         'bot_append_source_link'=> '0',
-        'bot_skip_duplicate_urls'=> '1',
         'bot_extract_download_links'=> '1',
         'bot_translate_enabled' => '0',
         'bot_translate_title'   => '1',
@@ -176,10 +175,8 @@ function getScraperBotSettings(?PDO $pdo): array
         'bot_use_hotlink_images'=> '0',
         'bot_image_filename_mode'=> 'slug',
         'bot_allowed_image_extensions'=> 'jpg,jpeg,png,webp,gif',
-        'bot_bulk_concurrency'  => '1',
         'bot_bulk_max_topics_per_page'=> '0',
         'bot_bulk_continue_on_error'=> '1',
-        'bot_log_level'         => 'normal',
         'bot_bulk_default_selected'=> '1',
         'bot_detect_author_enabled' => '1',
         'bot_detect_author_labels' => 'author,authors,credit,credits',
@@ -221,19 +218,18 @@ function saveScraperBotSettings(?PDO $pdo, array $input): void
         'bot_translate_title', 'bot_translate_content', 'bot_translate_download_names',
         'bot_source_lang', 'bot_target_lang', 'bot_auto_publish', 'bot_default_status',
         'bot_content_align', 'bot_min_title_length', 'bot_min_content_length', 'bot_clean_html',
-        'bot_strip_scripts', 'bot_strip_iframes', 'bot_append_source_link', 'bot_skip_duplicate_urls',
+        'bot_strip_scripts', 'bot_strip_iframes', 'bot_append_source_link',
         'bot_extract_download_links', 'bot_default_author_id', 'bot_duplicate_strategy',
         'bot_publish_date_mode', 'bot_require_cover_image', 'bot_download_images',
         'bot_use_hotlink_images', 'bot_image_filename_mode', 'bot_allowed_image_extensions',
-        'bot_bulk_concurrency', 'bot_bulk_max_topics_per_page', 'bot_bulk_continue_on_error',
-        'bot_log_level', 'bot_bulk_default_selected',
+        'bot_bulk_max_topics_per_page', 'bot_bulk_continue_on_error', 'bot_bulk_default_selected',
         'bot_detect_author_enabled', 'bot_detect_author_labels',
         'bot_detect_version_enabled', 'bot_detect_version_pattern',
     ];
     $boolKeys = [
         'bot_translate_enabled', 'bot_auto_publish', 'bot_follow_redirects', 'bot_ssl_verify',
         'bot_clean_html', 'bot_strip_scripts', 'bot_strip_iframes', 'bot_append_source_link',
-        'bot_skip_duplicate_urls', 'bot_extract_download_links', 'bot_translate_title',
+        'bot_extract_download_links', 'bot_translate_title',
         'bot_translate_content', 'bot_translate_download_names',
         'bot_require_cover_image', 'bot_download_images', 'bot_use_hotlink_images',
         'bot_bulk_continue_on_error', 'bot_bulk_default_selected',
@@ -454,8 +450,9 @@ function deleteScraperSite(?PDO $pdo, int $id): bool
 {
     if (!$pdo) return false;
     try {
-        $pdo->prepare("DELETE FROM bot_sites WHERE id = ?")->execute([$id]);
-        return true;
+        $stmt = $pdo->prepare("DELETE FROM bot_sites WHERE id = ?");
+        $stmt->execute([$id]);
+        return $stmt->rowCount() > 0;
     } catch (Throwable $e) { return false; }
 }
 
@@ -521,8 +518,9 @@ function deleteScraperMapping(?PDO $pdo, int $id): bool
 {
     if (!$pdo) return false;
     try {
-        $pdo->prepare("DELETE FROM bot_category_mappings WHERE id = ?")->execute([$id]);
-        return true;
+        $stmt = $pdo->prepare("DELETE FROM bot_category_mappings WHERE id = ?");
+        $stmt->execute([$id]);
+        return $stmt->rowCount() > 0;
     } catch (Throwable $e) { return false; }
 }
 
@@ -550,6 +548,7 @@ function getScraperJobs(?PDO $pdo, ?int $siteId = null, int $limit = 50): array
 function createScraperJob(?PDO $pdo, int $siteId, ?int $mappingId, array $settings, int $totalUrls): int
 {
     if (!$pdo) return 0;
+    unset($settings['bot_deepl_api_key'], $settings['bot_custom_headers']);
     $stmt = $pdo->prepare("INSERT INTO bot_jobs (bot_site_id, bot_category_mapping_id, status, total_urls, settings, created_at, updated_at) VALUES (?,?,'pending',?,?,NOW(),NOW())");
     $stmt->execute([$siteId, $mappingId, $totalUrls, json_encode($settings, JSON_UNESCAPED_UNICODE)]);
     return (int)$pdo->lastInsertId();
@@ -718,19 +717,32 @@ function resolveScraperDuplicateImportAction(?array $existingImport, string $str
     ];
 }
 
+function getScraperImportTopic(?PDO $pdo, array $import): ?array
+{
+    $topicId = (int) ($import['topic_id'] ?? 0);
+    if (!$pdo || $topicId <= 0) {
+        return null;
+    }
+
+    $stmt = $pdo->prepare('SELECT id, slug, category_id, status FROM topics WHERE id = ? LIMIT 1');
+    $stmt->execute([$topicId]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
 function getScraperImportSiteDefaults(?PDO $pdo, array $import): array
 {
     if (!$pdo) return ['category_id' => 0, 'status' => '', 'author_id' => 0];
 
+    $siteId = (int) ($import['bot_site_id'] ?? 0);
     $categoryId = 0;
     if (!empty($import['bot_job_id'])) {
         try {
             $stmt = $pdo->prepare("SELECT m.local_category_id
                                    FROM bot_jobs j
                                    LEFT JOIN bot_category_mappings m ON m.id = j.bot_category_mapping_id
-                                   WHERE j.id = ?
+                                   WHERE j.id = ? AND j.bot_site_id = ?
                                    LIMIT 1");
-            $stmt->execute([(int)$import['bot_job_id']]);
+            $stmt->execute([(int)$import['bot_job_id'], $siteId]);
             $categoryId = (int)($stmt->fetchColumn() ?: 0);
         } catch (Throwable $e) { error_log('[silent-catch] ' . $e->getMessage()); }
     }
@@ -738,12 +750,36 @@ function getScraperImportSiteDefaults(?PDO $pdo, array $import): array
     $status = '';
     $authorId = 0;
     try {
-        $site = getScraperSite($pdo, (int)($import['bot_site_id'] ?? 0));
+        $site = getScraperSite($pdo, $siteId);
         $siteSettings = json_decode($site['settings'] ?? '{}', true) ?: [];
+        $topic = getScraperImportTopic($pdo, $import);
+        if ($topic) {
+            $categoryId = (int) $topic['category_id'];
+        }
+        $sourceUrl = (string) ($import['source_url'] ?? '');
+        $sourceHost = strtolower((string) parse_url($sourceUrl, PHP_URL_HOST));
+        $sourcePath = (string) parse_url($sourceUrl, PHP_URL_PATH);
+        if (!$categoryId && in_array($sourceHost, ['modsgaming.us', 'www.modsgaming.us'], true)
+            && preg_match('~^/load/.+/(\d+)-1-0-\d+/?$~D', $sourcePath, $match)) {
+            // ModsGaming includes the numeric category in each detail URL.
+            $matchIds = [];
+            foreach (getScraperMappings($pdo, $siteId) as $mapping) {
+                $mappingPath = rtrim((string) parse_url($mapping['remote_category_url'], PHP_URL_PATH), '/');
+                $localId = (int) $mapping['local_category_id'];
+                if ($mapping['status'] === 'active' && $localId > 0 && basename($mappingPath) === $match[1]) {
+                    $matchIds[$localId] = true;
+                }
+            }
+            if (count($matchIds) === 1) {
+                $categoryId = (int) array_key_first($matchIds);
+            }
+        }
         if (!$categoryId) {
             $categoryId = (int)($siteSettings['site_default_category_id'] ?? 0);
         }
-        if (!empty($siteSettings['site_default_status']) && in_array($siteSettings['site_default_status'], ['published', 'draft'], true)) {
+        if ($topic && in_array($topic['status'], ['published', 'draft'], true)) {
+            $status = $topic['status'];
+        } elseif (!empty($siteSettings['site_default_status']) && in_array($siteSettings['site_default_status'], ['published', 'draft'], true)) {
             $status = $siteSettings['site_default_status'];
         }
         $authorId = (int)($siteSettings['site_default_author_id'] ?? 0);
@@ -761,7 +797,7 @@ function createScraperImport(?PDO $pdo, array $data): int
 
     $authorTopic = isset($data['author_topic']) && is_string($data['author_topic']) ? mb_substr(trim($data['author_topic']), 0, 1000) : ($data['author_topic'] ?? null);
 
-    $stmt = $pdo->prepare("INSERT INTO bot_imports (bot_job_id, bot_site_id, source_url, source_title, translated_title, author_topic, topic_version, source_content, translated_content, source_images, downloaded_images, source_download_links, status, images_count, error_message, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())");
+    $stmt = $pdo->prepare("INSERT INTO bot_imports (bot_job_id, bot_site_id, source_url, source_title, translated_title, author_topic, topic_version, source_content, translated_content, source_images, downloaded_images, source_download_links, status, images_count, error_message, source_published_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())");
     $stmt->execute([
         $data['bot_job_id'] ?? null,
         $data['bot_site_id'] ?? 0,
@@ -778,6 +814,7 @@ function createScraperImport(?PDO $pdo, array $data): int
         $data['status'] ?? 'pending',
         $data['images_count'] ?? 0,
         $data['error_message'] ?? null,
+        $data['source_published_at'] ?? null,
     ]);
     return (int)$pdo->lastInsertId();
 }
@@ -787,7 +824,7 @@ function updateScraperImport(?PDO $pdo, int $id, array $data): bool
     if (!$pdo) return false;
     $sets = [];
     $params = [];
-    $allowed = ['bot_job_id', 'source_title', 'translated_title', 'author_topic', 'topic_version', 'source_content', 'translated_content', 'source_images', 'downloaded_images', 'source_download_links', 'status', 'images_count', 'error_message'];
+    $allowed = ['bot_job_id', 'source_title', 'translated_title', 'author_topic', 'topic_version', 'source_content', 'translated_content', 'source_images', 'downloaded_images', 'source_download_links', 'status', 'images_count', 'error_message', 'source_published_at'];
     foreach ($allowed as $key) {
         if (array_key_exists($key, $data)) {
             $val = $data[$key];
@@ -815,8 +852,9 @@ function deleteScraperImport(?PDO $pdo, int $id): bool
 {
     if (!$pdo) return false;
     try {
-        $pdo->prepare("DELETE FROM bot_imports WHERE id = ?")->execute([$id]);
-        return true;
+        $stmt = $pdo->prepare("DELETE FROM bot_imports WHERE id = ?");
+        $stmt->execute([$id]);
+        return $stmt->rowCount() > 0;
     } catch (Throwable $e) { return false; }
 }
 
@@ -1079,8 +1117,9 @@ function scraperLocalImageMetadata(string $path): ?array
     return ['mime_type' => $info['mime'], 'size' => (int)filesize($file)];
 }
 
-function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string $publishStatus = 'draft')
+function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string $publishStatus = 'draft', ?string &$failureMessage = null)
 {
+    $failureMessage = null;
     if (!$pdo) {
         return false;
     }
@@ -1089,23 +1128,13 @@ function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string 
     if (!$import) {
         return false;
     }
-
-    if (($import['status'] ?? '') === 'imported' && (int)($import['topic_id'] ?? 0) > 0) {
-        try {
-            $stmt = $pdo->prepare("SELECT slug FROM topics WHERE id = ? LIMIT 1");
-            $stmt->execute([(int)$import['topic_id']]);
-            $existingSlug = (string)($stmt->fetchColumn() ?: '');
-            if ($existingSlug !== '') {
-                return $existingSlug;
-            }
-        } catch (Throwable $e) {
-            error_log('[silent-catch] ' . $e->getMessage());
-        }
+    $existingTopic = getScraperImportTopic($pdo, $import);
+    if ($existingTopic && ($import['status'] ?? '') === 'imported') {
+        return $existingTopic['slug'];
     }
 
     $title = $import['translated_title'] ?: $import['source_title'] ?: ('İçerik #' . $importId);
     $title = preg_replace('/(?<=\d),(?=\d)/u', '.', $title) ?? $title;
-    $slug = generateUniqueSlug($pdo, $title, 'topics');
     $downloadLinks = $import['source_download_links'] ?? '';
     $botSettings = getScraperBotSettings($pdo);
     $site = getScraperSite($pdo, (int)$import['bot_site_id']);
@@ -1114,6 +1143,36 @@ function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string 
     $authorLabels = array_values(array_filter(array_map(static fn($label): string => trim((string)$label), preg_split('/[,\n]+/', $authorLabelsRaw) ?: []), static fn(string $label): bool => $label !== ''));
     $contentRaw = (string)($import['translated_content'] ?: $import['source_content'] ?: '');
     $content = scraperNormalizePublishContent(scraperStripAuthorMetadataLines($contentRaw, $authorLabels));
+    if ($existingTopic) {
+        try {
+            $pdo->beginTransaction();
+            $pdo->prepare('UPDATE topics SET title = ?, author_topic = ?, topic_version = ?, topic_descriptions = ? WHERE id = ?')
+                ->execute([$title, ($import['author_topic'] ?? '') ?: null, ($import['topic_version'] ?? '') ?: null, $content, $existingTopic['id']]);
+            syncTopicDownloadLinks($pdo, (int) $existingTopic['id'], $downloadLinks);
+            $media = $pdo->prepare("SELECT path FROM media_files WHERE topic_id = ? AND type = 'image' ORDER BY display_order, id");
+            $media->execute([$existingTopic['id']]);
+            $paths = $media->fetchAll(PDO::FETCH_COLUMN);
+            if (!updateScraperImport($pdo, $importId, [
+                'status' => 'imported',
+                'downloaded_images' => $paths ? implode("\n", $paths) : null,
+                'images_count' => count($paths),
+                'error_message' => null,
+            ])) {
+                throw new RuntimeException('Could not finalize the updated scraper import.');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            error_log('[scraper] Linked topic update failed: ' . $e->getMessage());
+            return false;
+        }
+
+        seoInvalidateSitemapCaches();
+        return $existingTopic['slug'];
+    }
+    $slug = generateUniqueSlug($pdo, $title, 'topics');
     $siteSlug = trim((string)($site['slug'] ?? ''));
     if ($siteSlug === '') {
         $siteSlug = 'site-' . (int)$import['bot_site_id'];
@@ -1212,6 +1271,9 @@ function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string 
 
     if (empty($mediaItems) && (!empty($imageLines) || scraperBoolSetting($botSettings, 'bot_require_cover_image', '0'))) {
         error_log('[scraper-image] Import remains pending because no usable cover was saved.');
+        $failureMessage = $downloadImages && $imageLines && !extension_loaded('gd')
+            ? 'Kapak görseli işlenemedi. Sunucuda PHP GD uzantısı etkin olmalı.'
+            : 'Kapak görseli kaydedilemedi. Kaynak görselin erişilebilir olduğunu kontrol edip tekrar deneyin.';
         return false;
     }
 
@@ -1225,11 +1287,27 @@ function publishScraperImport(?PDO $pdo, int $importId, int $categoryId, string 
     $publishDateMode = $botSettings['bot_publish_date_mode'] ?? 'now';
     $publishedAt = null;
     if ($publishStatus === 'published' && $publishDateMode !== 'empty') {
-        $publishedAt = date('Y-m-d H:i:s');
+        $publishedAt = $publishDateMode === 'source' ? ($import['source_published_at'] ?? null) : null;
+        $publishedAt ??= date('Y-m-d H:i:s');
     }
 
     try {
         $pdo->beginTransaction();
+
+        $lock = $pdo->prepare('SELECT topic_id FROM bot_imports WHERE id = ? FOR UPDATE');
+        $lock->execute([$importId]);
+        $linkedId = $lock->fetchColumn();
+        if ($linkedId === false) {
+            $pdo->rollBack();
+            return false;
+        }
+        if ((int) $linkedId > 0) {
+            $linkedTopic = getScraperImportTopic($pdo, ['topic_id' => $linkedId]);
+            if ($linkedTopic) {
+                $pdo->commit();
+                return $linkedTopic['slug'];
+            }
+        }
 
         $stmt = $pdo->prepare("INSERT INTO topics (category_id, author_id, title, slug, author_topic, topic_version, topic_descriptions, status, created_at, published_at) VALUES (?,?,?,?,?,?,?, ?,NOW(),?)");
         $stmt->execute([

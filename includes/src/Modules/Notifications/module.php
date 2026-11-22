@@ -197,7 +197,7 @@ return [
             'section' => 'notifications',
             'min' => 0,
             'max' => 3650,
-            'tooltip' => 'Ayarlar kaydedildiğinde bu günden eski bildirimler temizlenir; 0 temizliği kapatır.',
+            'tooltip' => '0 sınırsızdır. Ayar kaydı geçmişi silmez; eski kayıtlar ayrı geçmiş temizliği işlemiyle temizlenir.',
         ],
         'notif_events_enabled' => [
             'label' => 'Otomatik Olay Bildirimleri',
@@ -372,6 +372,29 @@ return [
             'default' => 'Aramıza hoş geldiniz! Kuralları okumayı unutmayın.',
             'section' => 'notifications',
             'tooltip' => 'Yeni kullanıcı hoş geldin bildiriminin mesaj metni.',
+        ],
+        'notif_welcome_pm_enabled' => [
+            'label' => 'Otomatik Hoş Geldin Özel Mesajı',
+            'type' => 'bool',
+            'default' => '0',
+            'section' => 'notifications',
+            'tooltip' => 'Yeni üyeye Mesajlar kutusunda yanıtlanabilir bir özel mesaj gönderir.',
+        ],
+        'notif_welcome_pm_sender_id' => [
+            'label' => 'Hoş Geldin Özel Mesajı Gönderen Hesap',
+            'type' => 'number',
+            'default' => '0',
+            'section' => 'notifications',
+            'min' => 0,
+            'max' => 2147483647,
+            'tooltip' => 'Özel mesajın gönderileceği aktif hesabın kullanıcı ID değeri.',
+        ],
+        'notif_welcome_pm_body' => [
+            'label' => 'Hoş Geldin Özel Mesaj Metni',
+            'type' => 'text',
+            'default' => \App\Modules\Messages\Services\WelcomeMessageService::DEFAULT_BODY,
+            'section' => 'notifications',
+            'tooltip' => 'En fazla 4000 karakter. {{username}} ve {{site_name}} kullanılabilir.',
         ],
     ],
     'events' => [
