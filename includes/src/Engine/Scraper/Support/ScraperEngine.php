@@ -164,6 +164,20 @@ class ScraperEngine
             && preg_match('~^/load/0-0-1-\d+-\d+$~D', (string) parse_url($url, PHP_URL_PATH)) === 1;
     }
 
+    private function stripModTitleVersionSuffixes(string $title): string
+    {
+        $number = '\d+(?:[.,](?:\d+|[x*]))+';
+        $wildcard = '\d+(?:[.,]\d+)*[.,][x*]';
+        $version = '(?:v\.?\s*)?' . $number;
+        $range = $version . '(?:\s*[-–—/]\s*' . $version . ')?';
+        $plainSuffix = '\s+(?:v\.?\s*' . $number . '|' . $wildcard . ')';
+        $bracketedSuffix = '\s*[\(\[\{]\s*' . $range . '\s*[\)\]\}]';
+        $suffixes = '~(?:(?:\s+[-–—])?(?:' . $plainSuffix . '|' . $bracketedSuffix . '))+\s*\z~iu';
+
+        $cleaned = trim(preg_replace($suffixes, '', $title) ?? $title);
+        return $cleaned !== '' ? $cleaned : $title;
+    }
+
     private function normalizeModTitleVersion(string $title, string $detectedVersion, bool $normalizeVersionBrackets): string
     {
         $title = trim($title);
@@ -1043,8 +1057,9 @@ class ScraperEngine
         // Parse content
         $parsed = $this->parseTopicPage($html, $selectors, $url);
         $isModsGaming = $this->isModsGamingUrl($baseUrl);
-        $isModsGamingTruck = $isModsGaming
-            && preg_match('~^/load/(?:ets2|ats)/~i', (string) parse_url($url, PHP_URL_PATH)) === 1;
+        $sourcePath = (string) parse_url($url, PHP_URL_PATH);
+        $isModsGamingTruck = $isModsGaming && preg_match('~^/load/(?:ets2|ats)/~i', $sourcePath) === 1;
+        $isModsGamingFs25 = $isModsGaming && preg_match('~^/load/farming_simulator_25/~i', $sourcePath) === 1;
         $normalizeTitle = $isModsGamingTruck || $this->isModsClubSource($url, $baseUrl);
         $authorDetection = $this->detectAuthorFromContent($parsed['content'] ?? '', $settings, $botSettings);
         $versionDetection = $this->detectVersionFromContent($parsed['content'] ?? '', $settings, $botSettings);
@@ -1058,7 +1073,9 @@ class ScraperEngine
 
         $result['title'] = $this->applySiteTextReplacements($parsed['title'], $replacementRules, 'title');
         $result['source_published_at'] = $parsed['source_published_at'];
-        if ($normalizeTitle) {
+        if ($isModsGamingFs25) {
+            $result['title'] = $this->stripModTitleVersionSuffixes($result['title']);
+        } elseif ($normalizeTitle) {
             $result['title'] = $this->normalizeModTitleVersion($result['title'], $versionDetection, $isModsGamingTruck);
         }
         $content = $this->applySiteTextReplacements($rawContent, $replacementRules, 'content');
@@ -1140,7 +1157,9 @@ class ScraperEngine
             if ($translateTitle && $result['title']) {
                 $result['translated_title'] = $this->translateText($result['title'], $srcLang, $tgtLang) ?? '';
                 if ($result['translated_title'] !== '') {
-                    if ($normalizeTitle) {
+                    if ($isModsGamingFs25) {
+                        $result['translated_title'] = $this->stripModTitleVersionSuffixes($result['translated_title']);
+                    } elseif ($normalizeTitle) {
                         $result['translated_title'] = $this->normalizeModTitleVersion($result['translated_title'], $versionDetection, $isModsGamingTruck);
                     }
                     $result['translated_title'] = preg_replace('/(?<=\d),(?=\d)/u', '.', $result['translated_title']) ?? $result['translated_title'];
