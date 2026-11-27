@@ -150,7 +150,7 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 $pendingRewards = [];
 $pendingRaffles = [];
 $pendingOverview = ['reward_count' => 0, 'raffle_count' => 0, 'total' => 0];
@@ -176,8 +176,6 @@ if ($requestedPendingTab === '') {
 }
 ?>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="pending">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
         'İşlem Bekleyenler',
@@ -185,6 +183,8 @@ if ($requestedPendingTab === '') {
         'bi-bell-fill'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
     <div class="ui-events-admin-stats ui-events-pending-summary" aria-label="Bekleyen işlem özeti">
         <a class="ui-events-admin-stat ui-events-summary-link" href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-pending.php?tab=rewards') ?>">
@@ -249,7 +249,7 @@ if ($requestedPendingTab === '') {
                                         <td><?= (int)$raffle['winner_count'] ?></td>
                                         <td><span class="ui-events-badge <?= $canDraw ? 'ui-events-badge-success' : 'ui-events-badge-warning' ?>"><?= $canDraw ? 'Hazır' : 'Yetersiz' ?></span></td>
                                         <td>
-                                            <form class="ui-events-draw-form" data-raffle-id="<?= (int)$raffle['id'] ?>">
+                                            <form class="ui-events-draw-form" method="post" action="<?= e(eventsPublicUrl('api/raffle-draw')) ?>" data-raffle-id="<?= (int)$raffle['id'] ?>">
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="raffle_id" value="<?= (int)$raffle['id'] ?>">
                                                 <input type="hidden" name="notes" value="İşlem Bekleyenler paneli çekimi">
@@ -333,13 +333,13 @@ if ($requestedPendingTab === '') {
                                         </td>
                                         <td>
                                             <div class="ui-events-action-dropdown">
-                                                <button class="ui-events-action-dropdown-btn"><i class="bi bi-three-dots-vertical"></i></button>
-                                                <div class="ui-events-action-dropdown-menu">
+                                                <button type="button" class="ui-events-action-dropdown-btn" popovertarget="pendingRewardActions<?= (int)$reward['id'] ?>" aria-label="Ödül işlemleri"><i class="bi bi-three-dots-vertical" aria-hidden="true"></i></button>
+                                                <div class="ui-events-pending-action-menu" id="pendingRewardActions<?= (int)$reward['id'] ?>" popover="auto">
                                                     <?php if (eventsRewardCanBeAppliedStatus((string)$reward['status'])): ?>
                                                         <?php $applyLabel = $reward['status'] === 'cancelled' ? 'Tekrar Teslim Et' : 'Teslim Et'; ?>
-                                                        <form class="ui-events-inline-form" method="post" action="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-pending.php') ?>"><?= csrf_field() ?><input type="hidden" name="_events_action" value="apply_reward"><input type="hidden" name="reward_id" value="<?= (int)$reward['id'] ?>"><input type="hidden" name="reward_type" value="<?= e((string)$reward['reward_type']) ?>"><button class="ui-events-action-dropdown-item" type="submit"><i class="bi bi-check2"></i> <?= e($applyLabel) ?></button></form>
+                                                        <form class="ui-events-inline-form" method="post" action="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-pending.php') ?>"><?= csrf_field() ?><input type="hidden" name="_events_action" value="apply_reward"><input type="hidden" name="reward_id" value="<?= (int)$reward['id'] ?>"><input type="hidden" name="reward_type" value="<?= e((string)$reward['reward_type']) ?>"><button class="ui-events-action-dropdown-item" type="submit"><i class="bi bi-check2" aria-hidden="true"></i> <?= e($applyLabel) ?></button></form>
                                                         <?php if ($reward['status'] === 'pending'): ?>
-                                                            <form class="ui-events-inline-form" method="post" action="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-pending.php') ?>"><?= csrf_field() ?><input type="hidden" name="_events_action" value="cancel_reward"><input type="hidden" name="reward_id" value="<?= (int)$reward['id'] ?>"><button class="ui-events-action-dropdown-item is-danger" type="submit"><i class="bi bi-x"></i> İptal Et</button></form>
+                                                            <form class="ui-events-inline-form" method="post" action="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-pending.php') ?>"><?= csrf_field() ?><input type="hidden" name="_events_action" value="cancel_reward"><input type="hidden" name="reward_id" value="<?= (int)$reward['id'] ?>"><button class="ui-events-action-dropdown-item is-danger" type="submit"><i class="bi bi-x" aria-hidden="true"></i> İptal Et</button></form>
                                                         <?php endif; ?>
                                                     <?php else: ?>
                                                         <div class="ui-events-action-dropdown-item is-disabled"><i class="bi bi-dash"></i> İşlem Yok</div>

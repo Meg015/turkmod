@@ -86,7 +86,17 @@ final class Request
 
     public function getPath(): string
     {
-        $path = (string) parse_url($this->uri, PHP_URL_PATH);
+        return self::pathFromUri($this->uri);
+    }
+
+    public static function pathFromUri(string $uri): string
+    {
+        if (str_starts_with($uri, '/')) {
+            // Request targets beginning with a slash are paths, including a leading "//".
+            return '/' . ltrim(explode('?', $uri, 2)[0], '/');
+        }
+
+        $path = (string) parse_url($uri, PHP_URL_PATH);
         return $path !== '' ? $path : '/';
     }
 

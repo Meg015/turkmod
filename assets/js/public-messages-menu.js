@@ -67,6 +67,10 @@
         var badge = root.querySelector("#msgBadge") || root.querySelector("[data-messages-badge]");
         var markAll = root.querySelector("[data-messages-mark-all]");
         var hasMessageBaseline = false;
+        var inboxCursor = 0;
+        var dropdownRequest = null;
+        var dropdownRefreshQueued = false;
+        var dropdownVersion = 0;
         var latestMessageIds = new Map();
         var latestUnreadCounts = new Map();
         var serverBadgeCount = 0;
@@ -153,6 +157,7 @@
 
         function detectIncomingMessages(latest) {
             var isInitialLoad = !hasMessageBaseline;
+            var previousCursor = inboxCursor;
 
             latest.forEach(function (thread) {
                 var threadId = Number(thread.thread_id || 0);
@@ -164,10 +169,11 @@
                 var previousMessageId = Number(latestMessageIds.get(threadId) || 0);
                 var previousUnreadCount = Number(latestUnreadCounts.get(threadId) || 0);
                 var unreadCount = Math.max(0, Number(thread.unread_count || 0));
+                inboxCursor = Math.max(inboxCursor, messageId);
                 latestMessageIds.set(threadId, messageId);
                 latestUnreadCounts.set(threadId, unreadCount);
 
-                if (isInitialLoad || messageId <= previousMessageId || thread.last_message_is_mine) {
+                if (isInitialLoad || messageId <= previousCursor || messageId <= previousMessageId || unreadCount === 0 || thread.last_message_is_mine) {
                     return;
                 }
 
@@ -267,23 +273,41 @@
             });
         }
 
-        function fetchDropdown() {
+        function fetchDropdown(options) {
             if (!apiUrl) {
                 return Promise.resolve();
             }
+            if (options?.preferencesChanged) {
+                dropdownVersion++;
+            }
+            if (dropdownRequest) {
+                dropdownRefreshQueued = true;
+                return dropdownRequest;
+            }
 
-            return fetchJson(dropdownUrl(), {
+            var version = dropdownVersion;
+            dropdownRequest = fetchJson(dropdownUrl(), {
                 headers: { "X-Requested-With": "XMLHttpRequest" }
             })
-                .then(render)
+                .then(function (data) {
+                    if (version === dropdownVersion) render(data);
+                })
                 .catch(function () {
-                    if (!list) {
+                    if (!list || version !== dropdownVersion) {
                         return;
                     }
 
                     list.innerHTML = "";
                     list.appendChild(createState("bi bi-exclamation-triangle", "Mesajlar yuklenemedi."));
+                })
+                .finally(function () {
+                    dropdownRequest = null;
+                    if (dropdownRefreshQueued) {
+                        dropdownRefreshQueued = false;
+                        fetchDropdown();
+                    }
                 });
+            return dropdownRequest;
         }
 
         function markAllRead(event) {
@@ -301,8 +325,10 @@
                 headers: { "X-Requested-With": "XMLHttpRequest" }
             })
                 .then(function (data) {
+                    dropdownVersion++;
                     setBadgeCount(data && typeof data.unread_count !== "undefined" ? data.unread_count : 0, { force: true });
                     fetchDropdown();
+                    window.publicTopbar?.refreshNotifications?.();
                 })
                 .catch(function () {
                     fetchDropdown();

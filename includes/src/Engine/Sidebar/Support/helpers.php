@@ -266,11 +266,36 @@ if (!function_exists('sidebarBuilderWidgetCatalog')) {
             ],
             'community_activity' => [
                 'label' => 'Topluluk Aktivitesi',
-                'description' => 'Bugunku konu, yorum ve indirme hareketlerini ozetler.',
+                'description' => 'Seçilen dönemde yayınlanan konuları, yorumları, indirmeleri ve yeni üyeleri gösterir.',
                 'icon' => 'bi-activity',
                 'default_area' => 'right',
                 'default_title' => 'Topluluk Aktivitesi',
-                'settings' => [],
+                'settings' => ['period' => '1d'],
+                'period_labels' => array_column(sidebarBuilderActivityPeriods(), 'label', 'key'),
+            ],
+            'site_active_since' => [
+                'label' => 'Site Ne Zamandır Yayında?',
+                'description' => 'Girdiğiniz açılış tarihinden bu yana geçen süreyi gösterir.',
+                'icon' => 'bi-calendar-event',
+                'default_area' => 'right',
+                'default_title' => 'Yayındayız',
+                'settings' => ['start_date' => ''],
+            ],
+            'latest_published_mods' => [
+                'label' => 'Yeni Yayınlanan Modlar',
+                'description' => 'Son yayınlanan modları ve yayın tarihlerini listeler.',
+                'icon' => 'bi-file-earmark-plus',
+                'default_area' => 'right',
+                'default_title' => 'Yeni Modlar',
+                'settings' => ['limit' => 5],
+            ],
+            'latest_public_members' => [
+                'label' => 'Yeni Üyeler',
+                'description' => 'Profili herkese açık olan son üyeleri listeler.',
+                'icon' => 'bi-person-plus',
+                'default_area' => 'right',
+                'default_title' => 'Yeni Üyeler',
+                'settings' => ['limit' => 5],
             ],
             'user_action' => [
                 'label' => 'Kullanici Aksiyonu',
@@ -578,6 +603,14 @@ if (!function_exists('sidebarBuilderNormalizeSettings')) {
      */
     function sidebarBuilderNormalizeSettings(string $type, array $settings): array
     {
+        if ($type === 'community_activity') {
+            $key = is_string($settings['period'] ?? null) ? $settings['period'] : '';
+            $settings['period'] = isset(sidebarBuilderActivityPeriods()[$key]) ? $key : '1d';
+        }
+        if ($type === 'site_active_since') {
+            $date = is_string($settings['start_date'] ?? null) ? $settings['start_date'] : '';
+            $settings['start_date'] = sidebarBuilderSiteStartDate($date)?->format('Y-m-d') ?? '';
+        }
         foreach (['limit'] as $key) {
             if (isset($settings[$key])) {
                 $settings[$key] = min(30, max(1, (int) $settings[$key]));
@@ -768,6 +801,13 @@ if (!function_exists('sidebarBuilderWidgetTemplateVars')) {
             'is_trending_tags' => $type === 'trending_tags',
             'is_announcement_band' => $type === 'announcement_band',
             'is_community_activity' => $type === 'community_activity',
+            'activity_period_label' => '',
+            'is_site_active_since' => $type === 'site_active_since',
+            'site_start_date' => '',
+            'site_start_label' => '',
+            'site_elapsed' => '',
+            'is_latest_published_mods' => $type === 'latest_published_mods',
+            'is_latest_public_members' => $type === 'latest_public_members',
             'is_user_action' => $type === 'user_action',
             'is_related_content' => $type === 'related_content',
             'is_sponsored_content' => $type === 'sponsored_content',
@@ -864,8 +904,43 @@ if (!function_exists('sidebarBuilderWidgetTemplateVars')) {
                 break;
 
             case 'community_activity':
-                $base['items'] = sidebarBuilderCommunityActivityItems($pdo);
+                $periods = sidebarBuilderActivityPeriods();
+                $period = $periods[(string) ($widgetSettings['period'] ?? '')] ?? $periods['1d'];
+                $base['activity_period_label'] = $period['label'];
+                $base['items'] = sidebarBuilderCommunityActivityItems($pdo, $period['key'], ($settings['cache_enabled'] ?? '1') === '1');
                 $base['has_items'] = $base['items'] !== [];
+                if (!$base['has_items']) {
+                    return null;
+                }
+                break;
+
+            case 'site_active_since':
+                $start = sidebarBuilderSiteStartDate((string) ($widgetSettings['start_date'] ?? ''));
+                $today = new DateTimeImmutable('today');
+                if ($start === null || $start > $today) {
+                    return null;
+                }
+                $elapsed = $start->diff($today);
+                $parts = [];
+                foreach (['y' => 'yıl', 'm' => 'ay', 'd' => 'gün'] as $unit => $label) {
+                    if ($elapsed->$unit > 0) {
+                        $parts[] = $elapsed->$unit . ' ' . $label;
+                    }
+                }
+                $base['site_start_date'] = $start->format('Y-m-d');
+                $base['site_start_label'] = $start->format('d.m.Y');
+                $base['site_elapsed'] = $parts !== [] ? implode(' ', $parts) : 'Bugün';
+                break;
+
+            case 'latest_published_mods':
+            case 'latest_public_members':
+                $base['items'] = $type === 'latest_published_mods'
+                    ? sidebarBuilderTopicItems($pdo, $widgetSettings, (string) ($source['base_url'] ?? ''), $type)
+                    : sidebarBuilderLatestPublicMembers($pdo, (int) ($widgetSettings['limit'] ?? 5));
+                $base['has_items'] = $base['items'] !== [];
+                if (!$base['has_items']) {
+                    return null;
+                }
                 break;
 
             case 'user_action':
@@ -1097,6 +1172,28 @@ if (!function_exists('sidebarBuilderTopicItems')) {
         }
         $limit = min(12, max(1, (int) ($settings['limit'] ?? 5)));
         $rows = [];
+        if ($mode === 'latest_published_mods') {
+            try {
+                $stmt = $pdo->prepare(
+                    "SELECT t.id, t.title, t.slug, t.created_at, t.published_at, cat.name AS category, pm.path AS image_path
+                     FROM topics t
+                     LEFT JOIN categories cat ON cat.id = t.category_id
+                     LEFT JOIN media_files pm ON pm.id = t.primary_media_file_id
+                     WHERE t.status = 'published' AND t.deleted_at IS NULL
+                       AND COALESCE(t.published_at, t.created_at) <= NOW()
+                     ORDER BY COALESCE(t.published_at, t.created_at) DESC, t.id DESC
+                     LIMIT :lim"
+                );
+                $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+                $stmt->execute();
+                return array_map(
+                    static fn (array $row): array => sidebarBuilderTopicItemVars($row, $baseUrl, 'date'),
+                    $stmt->fetchAll(PDO::FETCH_ASSOC)
+                );
+            } catch (Throwable) {
+                return [];
+            }
+        }
         if ($mode === 'editor_picks') {
             $ids = array_values(array_filter(array_map('intval', sidebarBuilderListValues((string) ($settings['topic_ids'] ?? '')))));
             if ($ids !== []) {
@@ -1287,29 +1384,117 @@ if (!function_exists('sidebarBuilderTrendingTagItems')) {
     }
 }
 
+if (!function_exists('sidebarBuilderActivityPeriods')) {
+    function sidebarBuilderActivityPeriods(): array
+    {
+        return [
+            '1d' => ['key' => '1d', 'label' => 'Son 24 saat', 'interval' => '1 DAY'],
+            '3d' => ['key' => '3d', 'label' => 'Son 3 gün', 'interval' => '3 DAY'],
+            '7d' => ['key' => '7d', 'label' => 'Son 7 gün', 'interval' => '7 DAY'],
+            '14d' => ['key' => '14d', 'label' => 'Son 14 gün', 'interval' => '14 DAY'],
+            '30d' => ['key' => '30d', 'label' => 'Son 30 gün', 'interval' => '30 DAY'],
+            '3m' => ['key' => '3m', 'label' => 'Son 3 ay', 'interval' => '3 MONTH'],
+            '6m' => ['key' => '6m', 'label' => 'Son 6 ay', 'interval' => '6 MONTH'],
+            '1y' => ['key' => '1y', 'label' => 'Son 1 yıl', 'interval' => '1 YEAR'],
+        ];
+    }
+}
+
+if (!function_exists('sidebarBuilderSiteStartDate')) {
+    function sidebarBuilderSiteStartDate(string $value): ?DateTimeImmutable
+    {
+        $value = trim($value);
+        if (!preg_match('/^[1-9]\d{3}-\d{2}-\d{2}$/D', $value)) {
+            return null;
+        }
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+        return $date && $date->format('Y-m-d') === $value ? $date : null;
+    }
+}
+
 if (!function_exists('sidebarBuilderCommunityActivityItems')) {
     /**
      * @return array<int, array<string, string>>
      */
-    function sidebarBuilderCommunityActivityItems(?PDO $pdo): array
+    function sidebarBuilderCommunityActivityItems(?PDO $pdo, string $period = '1d', bool $useCache = true): array
     {
-        $stats = ['topics' => 0, 'comments' => 0, 'downloads' => 0, 'members' => 0];
-        if ($pdo instanceof PDO) {
+        if (!$pdo instanceof PDO) {
+            return [];
+        }
+        $periods = sidebarBuilderActivityPeriods();
+        $definition = $periods[$period] ?? $periods['1d'];
+        $interval = $definition['interval'];
+        $cacheKey = 'sidebar-community-activity-v2:' . $definition['key'];
+        $cache = null;
+        $stats = null;
+        if ($useCache && function_exists('publicContentCacheKey')) {
+            $cacheKey = publicContentCacheKey($cacheKey);
             try {
-                $stats['topics'] = (int) $pdo->query("SELECT COUNT(*) FROM topics WHERE status='published' AND deleted_at IS NULL AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)")->fetchColumn();
-                $stats['comments'] = (int) $pdo->query("SELECT COUNT(*) FROM comments WHERE status='approved' AND deleted_at IS NULL AND created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)")->fetchColumn();
-                $stats['downloads'] = (int) $pdo->query("SELECT COUNT(*) FROM downloads WHERE created_at >= DATE_SUB(NOW(), INTERVAL 1 DAY)")->fetchColumn();
-                $stats['members'] = (int) $pdo->query("SELECT COUNT(*) FROM users WHERE status='active' AND deleted_at IS NULL AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)")->fetchColumn();
+                $cache = \App\Core\Bootstrap\Boot::container()->get(\App\Core\Cache\Cache::class);
+                $stats = $cache->get($cacheKey);
+            } catch (Throwable) {
+                $cache = null;
+            }
+        }
+        if (!is_array($stats)) {
+            $since = "DATE_SUB(NOW(), INTERVAL {$interval})";
+            try {
+                $stats = $pdo->query("SELECT {$since} AS period_start, NOW() AS period_end,
+                    (SELECT COUNT(*) FROM topics
+                     WHERE status = 'published' AND deleted_at IS NULL
+                       AND (published_at BETWEEN {$since} AND NOW()
+                            OR (published_at IS NULL AND created_at BETWEEN {$since} AND NOW()))) AS topics,
+                    (SELECT COUNT(*) FROM downloads WHERE created_at BETWEEN {$since} AND NOW()) AS downloads,
+                    (SELECT COUNT(*) FROM users
+                     WHERE status = 'active' AND deleted_at IS NULL AND created_at BETWEEN {$since} AND NOW()) AS members
+                ")->fetch(PDO::FETCH_ASSOC);
+                $comments = $pdo->prepare("SELECT COUNT(*) FROM comments c JOIN topics t ON t.id = c.topic_id
+                    WHERE c.status = 'approved' AND c.deleted_at IS NULL
+                      AND t.status = 'published' AND t.deleted_at IS NULL
+                      AND c.created_at BETWEEN :period_start AND :period_end");
+                $comments->execute(['period_start' => $stats['period_start'], 'period_end' => $stats['period_end']]);
+                $stats['comments'] = (int) $comments->fetchColumn();
+                unset($stats['period_start'], $stats['period_end']);
             } catch (Throwable $e) {
                 error_log('[sidebar] community activity query failed: ' . $e->getMessage());
+                return [];
+            }
+            try {
+                $cache?->set($cacheKey, $stats, 300, publicContentCacheTags());
+            } catch (Throwable) {
             }
         }
         return [
-            ['icon' => 'bi-file-earmark-plus', 'value' => number_format($stats['topics'], 0, ',', '.'), 'label' => 'Bugun konu'],
-            ['icon' => 'bi-chat-dots', 'value' => number_format($stats['comments'], 0, ',', '.'), 'label' => 'Bugun yorum'],
-            ['icon' => 'bi-download', 'value' => number_format($stats['downloads'], 0, ',', '.'), 'label' => 'Bugun indirme'],
-            ['icon' => 'bi-people', 'value' => number_format($stats['members'], 0, ',', '.'), 'label' => 'Yeni uye'],
+            ['icon' => 'bi-file-earmark-plus', 'value' => number_format((int) $stats['topics'], 0, ',', '.'), 'label' => 'Yeni konu'],
+            ['icon' => 'bi-chat-dots', 'value' => number_format((int) $stats['comments'], 0, ',', '.'), 'label' => 'Yorum'],
+            ['icon' => 'bi-download', 'value' => number_format((int) $stats['downloads'], 0, ',', '.'), 'label' => 'İndirme'],
+            ['icon' => 'bi-people', 'value' => number_format((int) $stats['members'], 0, ',', '.'), 'label' => 'Yeni üye'],
         ];
+    }
+}
+
+if (!function_exists('sidebarBuilderLatestPublicMembers')) {
+    function sidebarBuilderLatestPublicMembers(?PDO $pdo, int $limit): array
+    {
+        if (!$pdo instanceof PDO) {
+            return [];
+        }
+        try {
+            $stmt = $pdo->prepare("SELECT id, username, created_at FROM users
+                WHERE status = 'active' AND deleted_at IS NULL AND is_banned = 0 AND public_profile = 1 AND created_at <= NOW()
+                ORDER BY created_at DESC, id DESC LIMIT :lim");
+            $stmt->bindValue(':lim', min(12, max(1, $limit)), PDO::PARAM_INT);
+            $stmt->execute();
+            return array_map(static fn (array $row): array => [
+                'title' => $row['username'],
+                'url' => publicProfileUrl($row),
+                'meta' => function_exists('formatAppDate')
+                    ? formatAppDate($row['created_at'], $pdo)
+                    : (new DateTimeImmutable($row['created_at']))->format('d.m.Y'),
+            ], $stmt->fetchAll(PDO::FETCH_ASSOC));
+        } catch (Throwable) {
+            return [];
+        }
     }
 }
 

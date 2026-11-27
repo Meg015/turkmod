@@ -119,6 +119,11 @@
         var badgeEnabled = badge ? badge.getAttribute("data-notif-badge-enabled") !== "0" : true;
         var localNotificationSeenIds = new Set();
         var hasNotificationBaseline = false;
+        var notificationsEnabled = root.getAttribute("data-notif-realtime-enabled") === "1";
+        var notificationRequest = null;
+        var notificationRefreshQueued = false;
+        var preferenceRevision = 0;
+        var preferencesPending = false;
 
         function updateNotificationBadge(count) {
             if (!badge) {
@@ -138,26 +143,6 @@
                 badge.textContent = "0";
                 badge.classList.remove("is-visible");
             }
-        }
-
-        function recordNotificationId(notificationId) {
-            var realtime = window.publicTopbarRealtime || {};
-            var nextId = Number(notificationId || 0);
-
-            if (typeof realtime.recordNotificationId === "function") {
-                return realtime.recordNotificationId(nextId);
-            }
-
-            if (nextId <= 0) {
-                return true;
-            }
-
-            if (localNotificationSeenIds.has(nextId)) {
-                return false;
-            }
-
-            localNotificationSeenIds.add(nextId);
-            return true;
         }
 
         function showNotificationToast(notification) {
@@ -195,16 +180,21 @@
         }
 
         function detectIncomingNotifications(latest, allowToast) {
-            allowToast = allowToast !== false && hasNotificationBaseline;
+            var realtime = window.publicTopbarRealtime;
+            allowToast = allowToast !== false && hasNotificationBaseline && !document.hidden
+                && typeof window.showToast === "function" && realtime?.ownsNotificationSurface?.() !== false;
 
             latest.forEach(function (notification) {
                 var notificationId = Number(notification && notification.id || 0);
-                if (notificationId <= 0) {
+                if (notificationId <= 0 || localNotificationSeenIds.has(notificationId)) {
                     return;
                 }
+                localNotificationSeenIds.add(notificationId);
+                if (localNotificationSeenIds.size > 200) {
+                    localNotificationSeenIds.delete(localNotificationSeenIds.values().next().value);
+                }
 
-                var isNewNotification = recordNotificationId(notificationId);
-                if (allowToast && isNewNotification && !notification.is_read) {
+                if (allowToast && !notification.is_read && realtime?.recordNotificationId?.(notificationId) !== false) {
                     showNotificationToast(notification);
                 }
             });
@@ -221,7 +211,10 @@
             badge.setAttribute("data-notif-badge-enabled", badgeEnabled ? "1" : "0");
             updateNotificationBadge(data.show_badge === false ? 0 : data.unread_count);
             var latest = Array.isArray(data.latest) ? data.latest : [];
-            detectIncomingNotifications(latest, !data.disabled && !data.muted);
+            var enabled = !data.disabled && !data.muted;
+            detectIncomingNotifications(latest, notificationsEnabled && enabled && !preferencesPending);
+            notificationsEnabled = enabled;
+            preferencesPending = false;
             list.innerHTML = "";
 
             if (data.disabled || data.muted) {
@@ -268,6 +261,10 @@
 
                 if (!notification.is_read && data.auto_mark_on_open !== false) {
                     item.addEventListener("click", function (event) {
+                        if (preferencesPending || event.defaultPrevented || event.button !== 0
+                            || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+                            return;
+                        }
                         event.preventDefault();
 
                         var formData = new FormData();
@@ -309,17 +306,26 @@
             });
         }
 
-        function fetchNotifications() {
+        function fetchNotifications(options) {
             if (!apiUrl) {
                 return Promise.resolve();
             }
+            if (options?.preferencesChanged) {
+                preferenceRevision++;
+                preferencesPending = true;
+            }
+            if (notificationRequest) {
+                notificationRefreshQueued = true;
+                return notificationRequest;
+            }
 
+            var revision = preferenceRevision;
             var requestUrl = new URL(apiUrl, window.location.href);
             var messagesRoot = document.querySelector('[data-messages-root]');
             if (messagesRoot && !document.hidden) {
                 requestUrl.searchParams.set('active_thread_id', messagesRoot.getAttribute('data-active-thread-id') || '0');
             }
-            return fetchJson(requestUrl.toString(), {
+            notificationRequest = fetchJson(requestUrl.toString(), {
                 cache: 'no-store',
                 notifyError: false,
                 credentials: "same-origin",
@@ -328,13 +334,23 @@
                     "X-Requested-With": "XMLHttpRequest"
                 }
             })
-                .then(renderNotifications)
+                .then(function (data) {
+                    if (revision === preferenceRevision) renderNotifications(data);
+                })
                 .catch(function () {
-                    if (list) {
+                    if (revision === preferenceRevision && list) {
                         list.innerHTML = "";
                         list.appendChild(createState("bi bi-exclamation-triangle", "Bildirimler yüklenemedi"));
                     }
+                })
+                .finally(function () {
+                    notificationRequest = null;
+                    if (notificationRefreshQueued) {
+                        notificationRefreshQueued = false;
+                        return fetchNotifications();
+                    }
                 });
+            return notificationRequest;
         }
 
         function markAllNotificationsAsRead(event) {
@@ -444,6 +460,7 @@
         window.fetchNotifications = fetchNotifications;
         window.publicTopbar = window.publicTopbar || {};
         window.publicTopbar.refreshNotifications = fetchNotifications;
+        window.publicTopbar.isNotificationMenuEnabled = function () { return notificationsEnabled && !preferencesPending; };
         window.publicTopbar.updateNotificationBadge = updateNotificationBadge;
         window.publicTopbar.incrementNotificationBadge = incrementNotificationBadge;
     }

@@ -427,6 +427,7 @@ if (!function_exists('adminActionLabel')) {
             'application_logs_cleared'    => 'Uygulama Logları Temizlendi',
             'email_logs_cleared'          => 'E-posta Logları Temizlendi',
             'admin_action_log_cleared'    => 'Yönetici İşlem Günlüğü Temizlendi',
+            'all_logs_cleared'           => 'Tüm Günlükler Temizlendi',
             'rate_limit_records_deleted'  => 'Rate Limit Kayıtları Temizlendi',
         ];
         return $map[$actionType] ?? $actionType;
@@ -445,18 +446,7 @@ if (!function_exists('adminClearActionLog')) {
 
         try {
             if ($scope === 'all') {
-                $count = (int) $pdo->query('SELECT COUNT(*) FROM admin_action_log')->fetchColumn();
-                $pdo->exec('DELETE FROM admin_action_log');
-                try {
-                    $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-                    if ($driver === 'sqlite') {
-                        $pdo->exec("DELETE FROM sqlite_sequence WHERE name = 'admin_action_log'");
-                    } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
-                        $pdo->exec('ALTER TABLE admin_action_log AUTO_INCREMENT = 1');
-                    }
-                } catch (Throwable $ignored) {
-                }
-                return $count;
+                return (int) $pdo->exec('DELETE FROM admin_action_log');
             }
 
             $cutoff = (new DateTimeImmutable())->modify('-30 days')->format('Y-m-d H:i:s');

@@ -86,7 +86,6 @@ html[data-theme="dark"] :is(.messages-shell, .messages-modal) {
     border-radius: 16px;
     overflow: hidden;
     background: var(--msg-bg);
-    margin: 0 0 1rem;
     box-shadow: 0 6px 24px rgba(19, 30, 51, 0.035);
 }
 
@@ -412,6 +411,80 @@ html[data-theme="dark"] :is(.messages-shell, .messages-modal) {
 .messages-thread-row.is-active:hover {
     border-left-color: var(--msg-accent);
     background: var(--msg-selected);
+}
+
+.messages-bulk-actions {
+    padding: .35rem .75rem;
+    border-bottom: 1px solid var(--msg-border);
+}
+
+.messages-bulk-actions[hidden],
+.messages-bulk-controls[hidden],
+.messages-thread-checkbox[hidden] {
+    display: none;
+}
+
+.messages-bulk-actions button,
+.messages-bulk-controls label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 34px;
+    font-size: .82rem;
+}
+
+.messages-bulk-actions button {
+    padding: .25rem .55rem;
+    border: 1px solid var(--msg-border);
+    border-radius: .5rem;
+    color: var(--msg-text);
+    background: transparent;
+    cursor: pointer;
+}
+
+.messages-bulk-actions button:hover:not(:disabled),
+.messages-bulk-actions button[aria-expanded="true"] {
+    color: var(--msg-accent);
+    background: var(--msg-selected);
+}
+
+.messages-bulk-actions button:disabled {
+    opacity: .55;
+    cursor: default;
+}
+
+.messages-bulk-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .3rem .55rem;
+    margin-top: .3rem;
+}
+
+.messages-bulk-count {
+    flex-basis: 100%;
+    color: var(--msg-text-dim);
+    font-size: .75rem;
+}
+
+.messages-thread-checkbox,
+.messages-bulk-controls input {
+    accent-color: var(--msg-accent);
+}
+
+.messages-thread-checkbox {
+    flex: none;
+    align-self: center;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0 .4rem;
+    cursor: pointer;
+}
+
+.messages-thread-row.is-selected {
+    background: var(--msg-selected);
+    border-left-color: var(--msg-accent);
 }
 
 .messages-thread-item.is-active {
@@ -1440,7 +1513,6 @@ html[data-public-theme] .messages-workspace .messages-composer-textarea:active {
     }
 
     .messages-workspace {
-        margin-bottom: 0.5rem;
         border-radius: 12px;
     }
 

@@ -5,14 +5,12 @@ declare(strict_types=1);
 if (!function_exists('eventsPublicUrl')) {
     function eventsPublicUrl(string $suffix = ''): string
     {
-        $baseUrl = routePublicStaticUrl('events');
-
-        $suffix = trim($suffix);
-        if ($suffix === '') {
-            return $baseUrl;
+        $suffix = trim(trim($suffix), '/');
+        if ($suffix === 'api' || str_starts_with($suffix, 'api/')) {
+            return rtrim(routePublicStaticUrl('events'), '/') . '/' . $suffix;
         }
 
-        return rtrim($baseUrl, '/') . '/' . ltrim($suffix, '/');
+        return routePublicStaticUrl('events', $suffix);
     }
 }
 
@@ -154,7 +152,7 @@ if (!function_exists('eventsConfigUiSections')) {
                     ['key' => 'events_login_streak_enabled', 'label' => 'Seri Giriş Bonusu', 'type' => 'bool', 'help' => 'Ardışık giriş yapan kullanıcılara bonus ödül verilir.'],
                     ['key' => 'events_login_streak_days', 'label' => 'Seri Hedefi (Gün)', 'type' => 'number', 'min' => 1, 'max' => 365, 'help' => 'Kaç gün üst üste girince ödül verilecek?'],
                     ['key' => 'events_login_streak_reward_type', 'label' => 'Seri Ödülü Türü', 'type' => 'select', 'options' => ['points' => 'Puan', 'wheel_spin' => 'Çark Hakkı'], 'help' => 'Kullanıcı hedefe ulaşınca ne kazansın?'],
-                    ['key' => 'events_login_streak_reward_value', 'label' => 'Seri Ödülü Değeri', 'type' => 'string', 'help' => 'Kaç puan veya kaç çark hakkı?'],
+                    ['key' => 'events_login_streak_reward_value', 'label' => 'Seri Ödülü Miktarı', 'type' => 'number', 'min' => 1, 'max' => 2147483647, 'help' => 'Verilecek puan veya çark hakkı sayısını tam sayı olarak girin.'],
                     ['key' => 'events_max_points_limit', 'label' => 'Puan Cüzdanı Limiti', 'type' => 'number', 'min' => 0, 'max' => 1000000000, 'help' => 'Kullanıcıların biriktirebileceği en yüksek puan (0 = limitsiz).'],
                 ],
             ],
@@ -460,11 +458,10 @@ if (!function_exists('eventsWheelRateSummary')) {
 }
 
 if (!function_exists('eventsNormalizeConfigInput')) {
-    function eventsNormalizeConfigInput(array $input): array
+    function eventsNormalizeConfigInput(array $input, ?array $sectionKeys = null): array
     {
         $errors = [];
         $data = [];
-        $editableKeys = array_flip(eventsConfigEditableKeys());
         $intRanges = [
             'wheel_spin_duration_seconds' => [1, 10],
             'wheel_spin_speed_multiplier' => [1, 100],
@@ -475,7 +472,11 @@ if (!function_exists('eventsNormalizeConfigInput')) {
             'wheel_pity_threshold' => [0.0, 100.0],
         ];
         $fieldDefinitions = [];
-        foreach (eventsConfigUiSections() as $section) {
+        $sections = eventsConfigUiSections();
+        if ($sectionKeys !== null) {
+            $sections = array_intersect_key($sections, array_flip($sectionKeys));
+        }
+        foreach ($sections as $section) {
             foreach (($section['fields'] ?? []) as $field) {
                 $fieldKey = (string)($field['key'] ?? '');
                 if ($fieldKey !== '') {
@@ -485,7 +486,7 @@ if (!function_exists('eventsNormalizeConfigInput')) {
         }
 
         foreach (eventsDefaultConfig() as $key => $definition) {
-            if (!isset($editableKeys[$key])) {
+            if (!isset($fieldDefinitions[$key])) {
                 continue;
             }
 
@@ -521,6 +522,20 @@ if (!function_exists('eventsNormalizeConfigInput')) {
             }
 
             $field = $fieldDefinitions[$key] ?? [];
+            if ($key === 'events_login_streak_reward_value') {
+                $value = $input[$key] ?? $definition['value'];
+                $value = is_string($value) || is_int($value) ? trim((string)$value) : null;
+                if ($value === '' && ($data['events_login_streak_enabled'] ?? 'false') === 'false') {
+                    $value = (string)$definition['value'];
+                }
+                if ($value === null || !ctype_digit($value) || (int)$value < $field['min'] || (int)$value > $field['max']) {
+                    $errors[$key] = 'Ödül miktarı 1 ile 2.147.483.647 arasında bir tam sayı olmalı.';
+                    $data[$key] = $value ?? '';
+                } else {
+                    $data[$key] = (string)(int)$value;
+                }
+                continue;
+            }
             if (isset($field['options']) && is_array($field['options'])) {
                 $value = trim((string)($input[$key] ?? $definition['value']));
                 if (!array_key_exists($value, $field['options'])) {
@@ -1228,12 +1243,10 @@ if (!function_exists('eventsTablesReady')) {
             return false;
         }
 
-        try {
-            $stmt = $pdo->query("SHOW TABLES LIKE 'events_config'");
-            return $stmt && $stmt->rowCount() > 0;
-        } catch (Throwable $e) {
-            return false;
-        }
+        static $ready;
+        $ready ??= new WeakMap();
+
+        return $ready[$pdo] ??= eventsTableExists($pdo, 'events_config');
     }
 }
 
@@ -1361,31 +1374,6 @@ if (!function_exists('eventsTableExists')) {
     }
 }
 
-if (!function_exists('eventsExpirePendingRewards')) {
-    function eventsExpirePendingRewards(?PDO $pdo, ?int $actorId = null): int
-    {
-        if (!$pdo || !eventsTablesReady($pdo)) {
-            return 0;
-        }
-
-        try {
-            $stmt = $pdo->prepare("UPDATE events_user_rewards
-                SET status = 'expired', updated_at = NOW()
-                WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= NOW()");
-            $stmt->execute();
-            $expiredCount = $stmt->rowCount();
-            if ($expiredCount > 0) {
-                eventsAuditLog($pdo, 'reward_expire_sweep', 'user_reward', null, ['expired_count' => $expiredCount], $actorId);
-            }
-
-            return $expiredCount;
-        } catch (Throwable $e) {
-            eventsErrorLog($pdo, 'Reward expiry sweep failed.', ['error' => $e->getMessage()], 'WARNING');
-            return 0;
-        }
-    }
-}
-
 if (!function_exists('eventsRewardExpired')) {
     function eventsRewardExpired(array $reward, ?int $now = null): bool
     {
@@ -1427,14 +1415,12 @@ if (!function_exists('eventsPendingRewardRows')) {
             return [];
         }
 
-        eventsExpirePendingRewards($pdo);
-
         try {
             $limit = max(1, min(500, $limit));
             $stmt = $pdo->prepare("SELECT ur.*, u.username AS user_name, u.email AS user_email
                 FROM events_user_rewards ur
                 LEFT JOIN users u ON u.id = ur.user_id
-                WHERE ur.status = 'pending'
+                WHERE ur.status = 'pending' AND (ur.expires_at IS NULL OR ur.expires_at > NOW())
                 ORDER BY ur.id DESC
                 LIMIT {$limit}");
             $stmt->execute();
@@ -1444,6 +1430,29 @@ if (!function_exists('eventsPendingRewardRows')) {
             eventsErrorLog($pdo, 'Pending rewards list failed.', ['error' => $e->getMessage()], 'WARNING');
             return [];
         }
+    }
+}
+
+if (!function_exists('eventsRewardStatusExpression')) {
+    function eventsRewardStatusExpression(): string
+    {
+        return "CASE WHEN ur.status = 'pending' AND ur.expires_at <= NOW() THEN 'expired' ELSE ur.status END";
+    }
+}
+
+if (!function_exists('eventsPendingRewardCount')) {
+    function eventsPendingRewardCount(PDO $pdo, ?int $userId = null): int
+    {
+        if (!eventsTablesReady($pdo)) {
+            return 0;
+        }
+
+        $sql = "SELECT COUNT(*) FROM events_user_rewards
+            WHERE status = 'pending' AND (expires_at IS NULL OR expires_at > NOW())";
+        $stmt = $pdo->prepare($userId === null ? $sql : $sql . ' AND user_id = ?');
+        $stmt->execute($userId === null ? [] : [$userId]);
+
+        return (int)$stmt->fetchColumn();
     }
 }
 
@@ -1496,10 +1505,8 @@ if (!function_exists('eventsPendingOverview')) {
             return $overview;
         }
 
-        eventsExpirePendingRewards($pdo);
-
         try {
-            $overview['reward_count'] = (int)$pdo->query("SELECT COUNT(*) FROM events_user_rewards WHERE status = 'pending'")->fetchColumn();
+            $overview['reward_count'] = eventsPendingRewardCount($pdo);
             $overview['raffle_count'] = (int)$pdo->query("SELECT COUNT(*) FROM events_raffles WHERE status IN ('active', 'closed') AND is_active = 1 AND end_date <= NOW()")->fetchColumn();
             $overview['total'] = $overview['reward_count'] + $overview['raffle_count'];
         } catch (Throwable $e) {
@@ -1672,7 +1679,6 @@ if (!function_exists('eventsAdminStats')) {
             'active_wheel_rewards' => 0,
             'active_raffles' => 0,
             'pending_rewards' => 0,
-            'unread_notifications' => 0,
             'recent_audit' => [],
         ];
 
@@ -1681,10 +1687,13 @@ if (!function_exists('eventsAdminStats')) {
         }
 
         try {
-            $stats['active_wheel_rewards'] = (int)$pdo->query("SELECT COUNT(*) FROM events_wheel_rewards WHERE is_active = 1")->fetchColumn();
-            $stats['active_raffles'] = (int)$pdo->query("SELECT COUNT(*) FROM events_raffles WHERE is_active = 1 AND status = 'active'")->fetchColumn();
-            $stats['pending_rewards'] = (int)$pdo->query("SELECT COUNT(*) FROM events_user_rewards WHERE status = 'pending'")->fetchColumn();
-            $stats['unread_notifications'] = (int)$pdo->query("SELECT COUNT(*) FROM events_notifications WHERE is_read = 0")->fetchColumn();
+            $counts = $pdo->query("SELECT
+                (SELECT COUNT(*) FROM events_wheel_rewards WHERE is_active = 1) AS active_wheel_rewards,
+                (SELECT COUNT(*) FROM events_raffles WHERE is_active = 1 AND status = 'active') AS active_raffles
+            ")->fetch(PDO::FETCH_ASSOC);
+            $stats['active_wheel_rewards'] = (int)($counts['active_wheel_rewards'] ?? 0);
+            $stats['active_raffles'] = (int)($counts['active_raffles'] ?? 0);
+            $stats['pending_rewards'] = eventsPendingRewardCount($pdo);
             if (eventsTableExists($pdo, 'events_audit_log')) {
                 $stmt = $pdo->query("SELECT action, subject_type, subject_id, created_at FROM events_audit_log ORDER BY id DESC LIMIT 8");
                 $stats['recent_audit'] = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
@@ -1715,15 +1724,11 @@ if (!function_exists('eventsUserOverview')) {
         }
 
         try {
-            eventsExpirePendingRewards($pdo);
-
             $stmt = $pdo->prepare("SELECT COUNT(*) FROM events_wheel_spins WHERE user_id = ? AND created_at >= CURDATE()");
             $stmt->execute([$userId]);
             $overview['today_spins'] = (int)$stmt->fetchColumn();
 
-            $stmt = $pdo->prepare("SELECT COUNT(*) FROM events_user_rewards WHERE user_id = ? AND status = 'pending'");
-            $stmt->execute([$userId]);
-            $overview['pending_rewards'] = (int)$stmt->fetchColumn();
+            $overview['pending_rewards'] = eventsPendingRewardCount($pdo, $userId);
 
             $overview['active_raffles'] = eventsActiveRaffles($pdo, $userId, 6);
             $overview['recent_rewards'] = eventsUserRewards($pdo, $userId, 6);
@@ -1795,9 +1800,10 @@ if (!function_exists('eventsUserRewards')) {
         }
 
         try {
-            eventsExpirePendingRewards($pdo);
-
-            $stmt = $pdo->prepare("SELECT * FROM events_user_rewards WHERE user_id = ? ORDER BY id DESC LIMIT {$limit}");
+            $limit = max(1, min(500, $limit));
+            $status = eventsRewardStatusExpression();
+            $stmt = $pdo->prepare("SELECT ur.*, {$status} AS status
+                FROM events_user_rewards ur WHERE ur.user_id = ? ORDER BY ur.id DESC LIMIT {$limit}");
             $stmt->execute([$userId]);
             return $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
         } catch (Throwable $e) {
@@ -1814,9 +1820,11 @@ if (!function_exists('eventsWheelHistory')) {
         }
 
         try {
-            $stmt = $pdo->prepare("SELECT s.*, r.name AS reward_name, r.type AS reward_type, r.value AS reward_value
+            $stmt = $pdo->prepare("SELECT s.*, COALESCE(ur.reward_name, r.name) AS reward_name,
+                    COALESCE(ur.reward_type, r.type) AS reward_type, ur.reward_value
                 FROM events_wheel_spins s
                 LEFT JOIN events_wheel_rewards r ON r.id = s.reward_id
+                LEFT JOIN events_user_rewards ur ON ur.id = s.user_reward_id AND ur.user_id = s.user_id
                 WHERE s.user_id = ?
                 ORDER BY s.id DESC
                 LIMIT {$limit}");
@@ -1912,7 +1920,7 @@ if (!function_exists('eventsRewardCanBeAppliedStatus')) {
 }
 
 if (!function_exists('eventsApplyPointsReward')) {
-    function eventsApplyPointsReward(PDO $pdo, int $rewardId, array $config, int $actorId): array
+    function eventsApplyPointsReward(PDO $pdo, int $rewardId, array $config, ?int $actorId): array
     {
         $target = eventsValidatePointsTarget($config);
         if (!$target['valid']) {

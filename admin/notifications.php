@@ -2499,6 +2499,7 @@ $csrfToken = csrf_token();
                                     <span><small>Hatalı</small><strong data-bulk-count="failed_count"><?= number_format((int) $bulkEmailActiveCampaign['failed_count'], 0, ',', '.') ?></strong></span>
                                     <span><small>İptal</small><strong data-bulk-count="cancelled_count"><?= number_format((int) $bulkEmailActiveCampaign['cancelled_count'], 0, ',', '.') ?></strong></span>
                                 </div>
+                                <p data-bulk-unconfirmed class="notif-help" hidden></p>
                                 <div class="bulk-email-progress-actions">
                                     <button type="button" class="ui-admin-btn ui-admin-btn-outline" data-bulk-action="pause"><i class="bi bi-pause-fill"></i> Duraklat</button>
                                     <button type="button" class="ui-admin-btn ui-admin-btn-primary" data-bulk-action="resume"><i class="bi bi-play-fill"></i> Devam Et</button>
@@ -2515,6 +2516,7 @@ $csrfToken = csrf_token();
                                         <span><small><?= $countLabel ?></small><strong data-bulk-count="<?= $countKey ?>">0</strong></span>
                                     <?php endforeach; ?>
                                 </div>
+                                <p data-bulk-unconfirmed class="notif-help" hidden></p>
                                 <div class="bulk-email-progress-actions">
                                     <button type="button" class="ui-admin-btn ui-admin-btn-outline" data-bulk-action="pause"><i class="bi bi-pause-fill"></i> Duraklat</button>
                                     <button type="button" class="ui-admin-btn ui-admin-btn-primary" data-bulk-action="resume"><i class="bi bi-play-fill"></i> Devam Et</button>
@@ -2595,8 +2597,8 @@ $csrfToken = csrf_token();
                             <details class="bulk-email-operations-panel">
                                 <summary><span><i class="bi bi-terminal"></i> Cron ve operasyon bilgileri</span><i class="bi bi-chevron-down"></i></summary>
                                 <div class="bulk-email-operations-content">
-                                    <div><small>CLI komutu</small><code>php cron/send-bulk-email-campaigns.php --limit=<?= (int) $bulkEmailBatchSize ?></code></div>
-                                    <div><small>HTTP yedek endpoint</small><code><?= htmlspecialchars(rtrim((string) ($baseUri ?? ''), '/') . '/cron/send-bulk-email-campaigns.php?secret=CRON_SECRET&limit=' . $bulkEmailBatchSize) ?></code></div>
+                                    <div><small>CLI komutu</small><code>php cron/send-bulk-email-campaigns.php</code></div>
+                                    <div><small>HTTP yedek endpoint</small><code><?= htmlspecialchars(rtrim((string) ($baseUri ?? ''), '/') . '/cron/send-bulk-email-campaigns.php?secret=CRON_SECRET') ?></code></div>
                                     <div class="bulk-email-operations-result"><small>Son sonuç</small><span><?= $bulkEmailCronSnapshot['found'] ? htmlspecialchars($bulkEmailCronStatusLabel . ' · ' . (string) $bulkEmailCronSnapshot['created_at']) : 'Henüz cron çalışma kaydı yok.' ?></span><?php if ($bulkEmailCronResult !== []): ?><small><?= number_format((int) ($bulkEmailCronResult['sent'] ?? 0), 0, ',', '.') ?> gönderildi · <?= number_format((int) ($bulkEmailCronResult['failed'] ?? 0), 0, ',', '.') ?> hatalı</small><?php endif; ?></div>
                                 </div>
                             </details>
@@ -2623,7 +2625,7 @@ $csrfToken = csrf_token();
                                                     <?php if ((string) $campaign['status'] === 'draft'): ?>
                                                         <button type="button" class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-xs" data-bulk-edit="<?= (int) $campaign['id'] ?>"><i class="bi bi-pencil"></i> Düzenle</button>
                                                     <?php else: ?>
-                                                        <button type="button" class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-xs" data-bulk-history-preview="<?= (int) $campaign['id'] ?>"><i class="bi bi-eye"></i> Önizle</button>
+                                                        <button type="button" class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-xs" data-bulk-history-preview="<?= (int) $campaign['id'] ?>"><i class="bi bi-eye"></i> Ayrıntılar</button>
                                                     <?php endif; ?>
                                                 </td>
                                             </tr>

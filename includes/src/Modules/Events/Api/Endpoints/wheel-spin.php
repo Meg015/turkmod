@@ -11,7 +11,7 @@ $payload = eventsApiPayload();
 eventsApiVerifyCsrf($payload);
 eventsApiEnsureReady($pdo, 'wheel');
 
-$config = eventsGetConfig($pdo, true);
+$config = eventsGetConfig($pdo);
 $now = date('Y-m-d H:i:s');
 
 try {
@@ -19,8 +19,20 @@ try {
 
     $pdo->beginTransaction();
 
-    // Prevent race conditions by locking the user row for the duration of the transaction
-    $pdo->prepare("SELECT id FROM users WHERE id = ? FOR UPDATE")->execute([$userId]);
+    if (!eventsLockUserAccounting($pdo, $userId)) {
+        $pdo->rollBack();
+        sendUnauthorized('Kullanıcı hesabı bulunamadı.');
+    }
+
+    $userPoints = eventsGetPointBalance($pdo, $userId);
+    $minimumPoints = max(0, (int)($config['wheel_min_points'] ?? 0));
+    if ($userPoints < $minimumPoints) {
+        $pdo->rollBack();
+        sendError('wheel_min_points', "Çarkı çevirmek için en az {$minimumPoints} etkinlik puanınız olmalıdır.", 422, [
+            'minimum_points' => $minimumPoints,
+            'point_balance' => $userPoints,
+        ]);
+    }
 
     $wheelUsage = eventsWheelUsageState($pdo, $userId, $config);
     if ((int)$wheelUsage['cooldown_remaining'] > 0) {
@@ -32,26 +44,6 @@ try {
             'retry_after' => $wait,
             'wheel_usage' => $wheelUsage,
         ]);
-    }
-
-    $cooldownSeconds = max(0, (int)($config['wheel_spin_cooldown_seconds'] ?? 30));
-    if ($cooldownSeconds > 0) {
-        $stmt = $pdo->prepare("SELECT created_at FROM events_wheel_spins WHERE user_id = ? ORDER BY id DESC LIMIT 1");
-        $stmt->execute([$userId]);
-        $lastSpinDate = $stmt->fetchColumn();
-        if ($lastSpinDate) {
-            $lastSpinTime = strtotime($lastSpinDate);
-            $timeSinceLastSpin = time() - $lastSpinTime;
-            if ($timeSinceLastSpin < $cooldownSeconds) {
-                $wait = $cooldownSeconds - $timeSinceLastSpin;
-                $waitLabel = eventsFormatReadableDurationSeconds($wait, '0 sn');
-                $pdo->rollBack();
-                sendError('cooldown_active', "Çarkı tekrar çevirmek için $waitLabel daha beklemelisiniz.", 429, [
-                    'retry_after' => $wait,
-                    'wheel_usage' => $wheelUsage,
-                ]);
-            }
-        }
     }
 
     $extraSpinCost = (int)($config['wheel_extra_spin_cost'] ?? 0);
@@ -87,9 +79,9 @@ try {
             
             $pointsStmt = $pdo->prepare("SELECT {$column} FROM {$table} WHERE {$userColumn} = ? FOR UPDATE");
             $pointsStmt->execute([$userId]);
-            $userPoints = (int)$pointsStmt->fetchColumn();
+            $externalPoints = (int)$pointsStmt->fetchColumn();
             
-            if ($userPoints < $extraSpinCost) {
+            if ($externalPoints < $extraSpinCost) {
                 $pdo->rollBack();
                 sendError('insufficient_points', $limitMessage . " Ekstra çevirme için {$extraSpinCost} puana ihtiyacınız var.", 422, ['wheel_usage' => $wheelUsage]);
             }
@@ -103,7 +95,7 @@ try {
     }
 
     $stmt = $pdo->query("SELECT * FROM events_wheel_rewards WHERE is_active = 1 ORDER BY display_order ASC, id ASC");
-    $rewards = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $rewards = eventsEligibleWheelRewards($stmt->fetchAll(PDO::FETCH_ASSOC) ?: [], $userPoints);
 
     // Pity System
     $premiumThreshold = max(0, (float)($config['wheel_pity_threshold'] ?? 10.0));
@@ -112,7 +104,9 @@ try {
     $needsPity = false;
     if ($pityTriggerSpins > 0) {
         $pityStmt = $pdo->prepare("SELECT r.probability FROM events_wheel_spins s JOIN events_wheel_rewards r ON r.id = s.reward_id WHERE s.user_id = ? ORDER BY s.id DESC LIMIT ?");
-        $pityStmt->execute([$userId, $pityTriggerSpins]);
+        $pityStmt->bindValue(1, $userId, PDO::PARAM_INT);
+        $pityStmt->bindValue(2, $pityTriggerSpins, PDO::PARAM_INT);
+        $pityStmt->execute();
         $lastSpins = $pityStmt->fetchAll(PDO::FETCH_ASSOC);
 
         if (count($lastSpins) === $pityTriggerSpins) {
@@ -126,29 +120,17 @@ try {
         }
     }
 
-    $reward = null;
-    if ($needsPity) {
-        $premiumRewards = array_filter($rewards, fn($r) => (float)$r['probability'] <= $premiumThreshold);
-        if (!empty($premiumRewards)) {
-            $reward = eventsPickWeightedReward(array_values($premiumRewards));
-        }
-    }
-
-    if ($needsPity && !$reward) {
-        $pdo->rollBack();
-        sendError('wheel_pity_reward_unavailable', 'Garanti odul kosulunu karsilayan aktif odul bulunamadi.', 422);
-    }
-
-    if (!$needsPity) {
-        $reward = eventsPickWeightedReward($rewards);
-    }
+    $premiumRewards = $needsPity
+        ? array_filter($rewards, static fn(array $entry): bool => (float)$entry['probability'] <= $premiumThreshold)
+        : [];
+    $reward = eventsPickWeightedReward($premiumRewards ?: $rewards, null, $userPoints);
     if (!$reward) {
         $pdo->rollBack();
         sendError('wheel_no_reward', 'Çark için uygun aktif ödül bulunamadı.', 422);
     }
 
     if ($reward['remaining_quantity'] !== null) {
-        $stockStmt = $pdo->prepare("UPDATE events_wheel_rewards SET remaining_quantity = remaining_quantity - 1, updated_at = NOW() WHERE id = ? AND remaining_quantity > 0");
+        $stockStmt = $pdo->prepare("UPDATE events_wheel_rewards SET remaining_quantity = remaining_quantity - 1, updated_at = NOW() WHERE id = ? AND is_active = 1 AND remaining_quantity > 0");
         $stockStmt->execute([(int)$reward['id']]);
         if ($stockStmt->rowCount() < 1) {
             $pdo->rollBack();
@@ -195,24 +177,18 @@ try {
         eventsRecordActivity($pdo, $userId, 'wheel_spin', 'wheel', $spinId, []);
     }
 
-    // Record wheel spin in point ledger for history tracking
-    $rewardDisplayValue = (string)$reward['value'];
-    if ((string)$reward['type'] === 'points') {
-        $rewardDisplayValue = (string)$reward['value'];
-    } elseif ((string)$reward['type'] === 'wheel_spin') {
-        $rewardDisplayValue = (string)$reward['quantity'];
+    if ((string)$reward['type'] === 'points' && (int)$reward['value'] > 0) {
+        $ledgerStmt = $pdo->prepare("INSERT INTO events_point_ledger
+            (user_id, source_type, source_id, activity_type, points_delta, subject_type, subject_id, metadata, created_at)
+            VALUES (?, 'wheel', ?, 'wheel_spin', ?, 'wheel', ?, ?, NOW())");
+        $ledgerStmt->execute([
+            $userId,
+            $spinId,
+            (int)$reward['value'],
+            (int)$reward['id'],
+            json_encode(['reward_name' => $reward['name'], 'reward_type' => 'points', 'reward_value' => $reward['value']], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        ]);
     }
-
-    $ledgerStmt = $pdo->prepare("INSERT INTO events_point_ledger
-        (user_id, source_type, source_id, activity_type, points_delta, subject_type, subject_id, metadata, created_at)
-        VALUES (?, 'wheel', ?, 'wheel_spin', ?, 'wheel', ?, ?, NOW())");
-    $ledgerStmt->execute([
-        $userId,
-        $spinId,
-        (int)$rewardDisplayValue,
-        (int)$reward['id'],
-        json_encode(['reward_name' => $reward['name'], 'reward_type' => $reward['type'], 'reward_value' => $rewardDisplayValue], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
-    ]);
 
     $notificationStmt = $pdo->prepare("INSERT INTO events_notifications (user_id, type, title, message, related_type, related_id, action_url, priority, created_at)
         VALUES (?, 'wheel_win', 'Çark ödülü kazandınız', ?, 'reward', ?, ?, 'medium', NOW())");

@@ -142,23 +142,6 @@ function adminComplaintsSelectionExists(PDO $pdo, string $scope, array $reportId
     return (bool) $stmt->fetchColumn();
 }
 
-/** @return array{reports:int,events:int,notifications:int,activities:int,user_activities:int} */
-function adminComplaintsDeleteAllTopicReports(?PDO $pdo, ?int $actorId = null): array
-{
-    $result = adminComplaintsReportHelperCall('deleteAllTopicReports', [$pdo, $actorId]);
-    if (!is_array($result)) {
-        throw new RuntimeException('Konu raporları silinemedi.');
-    }
-
-    return [
-        'reports' => (int) ($result['reports'] ?? 0),
-        'events' => (int) ($result['events'] ?? 0),
-        'notifications' => (int) ($result['notifications'] ?? 0),
-        'activities' => (int) ($result['activities'] ?? 0),
-        'user_activities' => (int) ($result['user_activities'] ?? 0),
-    ];
-}
-
 function adminComplaintsStatusCounts(?PDO $pdo, string $scope): array
 {
     $counts = ['open' => 0, 'reviewing' => 0, 'resolved' => 0, 'rejected' => 0];
@@ -236,26 +219,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             ]);
             flash('success', 'Konu rapor nedenleri güncellendi.');
             adminComplaintsRedirectAfterPost('reasons');
-        }
-
-        if ($action === 'delete_all_topic_reports') {
-            if ($postScope !== 'topics') {
-                throw new InvalidArgumentException('Geçersiz rapor silme işlemi.');
-            }
-            $deleted = adminComplaintsDeleteAllTopicReports($pdo, $actorId);
-            flash(
-                'success',
-                $deleted['reports'] > 0
-                    ? sprintf(
-                        '%d konu raporu; %d geçmiş, %d bildirim ve %d aktivite kaydıyla birlikte kalıcı olarak silindi.',
-                        $deleted['reports'],
-                        $deleted['events'],
-                        $deleted['notifications'],
-                        $deleted['activities'] + $deleted['user_activities']
-                    )
-                    : 'Silinecek konu raporu bulunamadı.'
-            );
-            adminComplaintsRedirectAfterPost('topics');
         }
 
         if (!in_array($postScope, ['topics', 'users'], true)) {
@@ -524,19 +487,9 @@ require_once __DIR__ . '/header.php';
 
     <?= adminRenderPanelOpen(['class' => 'complaints-board', 'body_class' => 'ui-admin-card-body-flush']) ?>
         <div class="complaints-toolbar">
-            <div class="complaints-toolbar-title">
-                <div class="complaints-toolbar-heading">
-                    <strong><?= htmlspecialchars($scopeTitle) ?></strong>
-                    <span><?= htmlspecialchars($currentStatusLabel) ?> · <?= number_format(count($reports), 0, ',', '.') ?> kayıt</span>
-                </div>
-                <?php if ($activeTab === 'topics'): ?>
-                <form method="post" action="<?= htmlspecialchars(adminComplaintsUrl('topics')) ?>" class="ui-admin-inline-form complaints-delete-all-form">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="delete_all_topic_reports">
-                    <input type="hidden" name="report_scope" value="topics">
-                    <button type="submit" class="ui-admin-btn ui-admin-btn-danger-outline ui-admin-btn-sm" <?= $scopeTotal <= 0 ? 'disabled' : '' ?>><i class="bi bi-trash3"></i> Tüm raporları sil</button>
-                </form>
-                <?php endif; ?>
+            <div class="complaints-toolbar-heading">
+                <strong><?= htmlspecialchars($scopeTitle) ?></strong>
+                <span><?= htmlspecialchars($currentStatusLabel) ?> · <?= number_format(count($reports), 0, ',', '.') ?> kayıt</span>
             </div>
 
             <form method="get" class="complaints-filter admin-filter-form">

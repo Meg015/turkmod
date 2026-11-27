@@ -85,7 +85,7 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 
 $spins = [];
 $totalSpins = 0;
@@ -149,10 +149,7 @@ try {
 $totalPages = max(1, (int) ceil($totalSpins / max(1, $perPage)));
 ?>
 
-<div data-ui-events-wheel-ajax-root>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="wheel-history">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
         'Çark Geçmişi',
@@ -160,16 +157,18 @@ $totalPages = max(1, (int) ceil($totalSpins / max(1, $perPage)));
         'bi-clock-history'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
     <section class="ui-panel admin-card ui-events-admin-panel ui-events-wheel-history-shell ui-events-tabs-shell ui-events-admin-tabs-shell ui-section" data-ui-events-tabs-root data-ui-events-admin-component="tabs">
         <div class="ui-events-master-actionbar ui-events-admin-actionbar ui-events-wheel-section-tabs ui-cluster" data-ui-events-admin-component="actionbar">
             <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" aria-label="Çark yönetimi menüsü">
-                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" role="tab" aria-selected="false" aria-controls="ui-events-admin-tab-wheel-management" data-ui-events-tab="management" data-ui-events-wheel-ajax-link>
+                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab">
                     <i class="bi bi-sliders"></i> Çark Yönetimi
                 </a>
-                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management&panel=new') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" data-ui-events-wheel-ajax-link><i class="bi bi-plus-lg"></i> Yeni Ödül</a>
-                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management&panel=settings') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" data-ui-events-wheel-ajax-link><i class="bi bi-sliders"></i> Çark Ayarları</a>
-                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=history') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" role="tab" aria-selected="true" aria-controls="ui-events-admin-tab-wheel-history" data-ui-events-tab="history" data-ui-events-wheel-ajax-link><i class="bi bi-clock-history"></i> Çark Geçmişi</a>
+                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management&panel=new') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab"><i class="bi bi-plus-lg"></i> Yeni Ödül</a>
+                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management&panel=settings') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab"><i class="bi bi-sliders"></i> Çark Ayarları</a>
+                <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=history') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" aria-current="page"><i class="bi bi-clock-history"></i> Çark Geçmişi</a>
             </div>
         </div>
 
@@ -315,5 +314,4 @@ $totalPages = max(1, (int) ceil($totalSpins / max(1, $perPage)));
         </div>
     </section>
 
-</div>
 </div>

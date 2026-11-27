@@ -12,9 +12,11 @@ if ($pdo) {
 
 $pageTitle = "Mod Yükle";
 $categoryOptions = getAdminCategoryOptions($pdo);
+$uploadableCategoryIds = TopicFormRules::uploadableCategoryIds($categoryOptions);
 $settings = function_exists("getAdminSettings") && $pdo ? getAdminSettings($pdo) : [];
 $userUploadEnabled = (string) ($settings["user_upload_enabled"] ?? "1") === "1";
 $userUploadRequiresApproval = (string) ($settings["user_upload_require_approval"] ?? "1") === "1";
+$upload_requires_review = $userUploadRequiresApproval || (string) ($settings["user_upload_default_status"] ?? "published") === "draft";
 
 function uploadTopicIsAjaxRequest(): bool
 {
@@ -28,7 +30,7 @@ function uploadTopicRespond(bool $success, string $message, int $statusCode = 20
         sendJsonResponse($statusCode, $success, $message, $data, $success ? null : 'topic_upload_failed');
     }
 
-    $_SESSION[$success ? "_flash_success" : "_flash_error"] = $message;
+    flash($success ? 'success' : 'error', $message);
     $uploadTopicUrl = routePublicStaticUrl('upload_topic');
     header("Location: " . $uploadTopicUrl);
     exit();
@@ -117,40 +119,54 @@ function uploadTopicValidateImageFile(array $file, string $label, array $setting
     return TopicFormRules::imageError($file, $label, $settings, $maxSizeMb);
 }
 
+$isUploadSubmission = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+$upload_unavailable_message = '';
+$noUploadCategoriesMessage = 'Mod yüklemeye açık kategori bulunmuyor.';
 if (!$userUploadEnabled) {
+    $upload_unavailable_message = 'Kullanıcı mod yükleme özelliği şu anda kapalı.';
+} elseif ($pdo && function_exists('userHasPermission') && !userHasPermission($pdo, (int) $_SESSION['_auth_user_id'], 'topics.create')) {
+    $upload_unavailable_message = 'Konu oluşturmak için gerekli izin hesabınıza tanımlanmamış.';
+}
+if ($upload_unavailable_message !== '') {
+    if ($isUploadSubmission) {
+        uploadTopicRespond(false, $upload_unavailable_message, 403);
+    }
     http_response_code(403);
+} elseif ($uploadableCategoryIds === [] && !$isUploadSubmission) {
+    $upload_unavailable_message = $noUploadCategoriesMessage;
+}
+if ($upload_unavailable_message !== '') {
+    $pageCssFiles = ['assets/css/public-upload.css'];
     require_once $projectRoot . "/includes/public-header.php";
-    echo '<div class="container py-5 ui-container">' . uiRenderAlert('Kullanıcı mod yükleme özelliği şu anda kapalı.', 'warning') . '</div>';
+    echo '<div class="container py-5 ui-container">' . uiRenderAlert($upload_unavailable_message, 'warning') . '</div>';
     require_once $projectRoot . "/includes/public-footer.php";
     exit();
 }
 
-if ($pdo && function_exists('userHasPermission') && !userHasPermission($pdo, (int)$_SESSION['_auth_user_id'], 'topics.create')) {
-    http_response_code(403);
-    require_once $projectRoot . "/includes/public-header.php";
-    echo '<div class="container py-5 ui-container">' . uiRenderAlert('Konu oluşturmak için gerekli izin hesabınıza tanımlanmamış.', 'warning') . '</div>';
-    require_once $projectRoot . "/includes/public-footer.php";
-    exit();
-}
-
-if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
+if ($isUploadSubmission) {
     if (!verify_csrf_token($_POST["_token"] ?? "")) {
         uploadTopicRespond(false, "Güvenlik hatası. Sayfayı yenileyip tekrar deneyin.", 403);
     }
 
-    $submitToken = (string) ($_POST["upload_submit_token"] ?? "");
+    $submitToken = $_POST["upload_submit_token"] ?? "";
     $sessionSubmitToken = (string) ($_SESSION["upload_topic_submit_token"] ?? "");
-    if ($submitToken === "" || $sessionSubmitToken === "" || !hash_equals($sessionSubmitToken, $submitToken)) {
+    if (!is_string($submitToken) || $submitToken === "" || $sessionSubmitToken === "" || !hash_equals($sessionSubmitToken, $submitToken)) {
         uploadTopicRespond(false, "Bu gönderim zaten işlendi veya oturum süresi doldu. Lütfen sayfayı yenileyin.", 409);
+    }
+
+    if ($uploadableCategoryIds === []) {
+        uploadTopicRespond(false, $noUploadCategoriesMessage, 422);
+    }
+    $categoryId = TopicFormRules::categoryId($_POST["category_id"] ?? null, $uploadableCategoryIds);
+    if ($categoryId === null) {
+        uploadTopicRespond(false, "Mod yüklemek için alt kategorisi olmayan geçerli bir kategori seçin.", 422);
     }
 
     $title = trim($_POST["title"] ?? "");
     $content = uploadTopicApplyContentAlignment((string) ($_POST["content"] ?? ""), (string) ($settings["user_upload_default_content_align"] ?? "center"));
     $authorTopic = trim($_POST["author_topic"] ?? "");
     $topicVersion = trim($_POST["topic_version"] ?? "");
-    $categoryId = (int) ($_POST["category_id"] ?? 0);
-    $defaultStatus = (string) ($settings["user_upload_default_status"] ?? "published");
-    $status = $userUploadRequiresApproval ? "draft" : (in_array($defaultStatus, ["published", "draft"], true) ? $defaultStatus : "published");
+    $status = $upload_requires_review ? 'draft' : 'published';
     try {
         $downloadLines = TopicFormRules::downloadLines($_POST);
         $_FILES["topic_images_files"] = TopicFormRules::galleryFiles((array) ($_FILES["topic_images_files"] ?? []));
@@ -268,10 +284,6 @@ if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
         uploadTopicRespond(false, $attachmentError, 422);
     }
 
-    if ($pdo && $categoryId <= 0 && !empty($categoryOptions)) {
-        $categoryId = (int) $categoryOptions[0]["id"];
-    }
-
     $moderationDecision = function_exists("adminContentModerationDecision")
         ? adminContentModerationDecision($settings, $title, $content)
         : ["matched" => false, "action" => "none", "message" => "", "flags" => null];
@@ -335,10 +347,6 @@ if (($_SERVER["REQUEST_METHOD"] ?? "GET") === "POST") {
     }
 }
 
-$errorMsg = $_SESSION["_flash_error"] ?? "";
-$successMsg = $_SESSION["_flash_success"] ?? "";
-unset($_SESSION["_flash_error"], $_SESSION["_flash_success"]);
-
 $settings =
     function_exists("getAdminSettings") && $pdo ? getAdminSettings($pdo) : [];
 $requireCover =
@@ -397,7 +405,13 @@ if ($pdo && $currentUploadUserId > 0 && $submissionRateLimit > 0 && $submissionR
     $usedSubmissionUploads = (int) $stmt->fetchColumn();
     $remainingSubmissionUploads = max(0, $submissionRateLimit - $usedSubmissionUploads);
 }
-$submissionNotice = trim((string) ($settings["user_upload_submission_notice"] ?? "Onay durumunu Profil > Konularım menüsünden takip edebilirsiniz."));
+$defaultSubmissionNotice = 'Onay durumunu Profil > Konularım menüsünden takip edebilirsiniz.';
+$submissionNotice = trim((string) ($settings["user_upload_submission_notice"] ?? $defaultSubmissionNotice));
+if (!$upload_requires_review && $submissionNotice === $defaultSubmissionNotice) {
+    $submissionNotice = 'Gönderinizi Profil > Konularım menüsünden takip edebilirsiniz.';
+}
+$upload_review_title = $upload_requires_review ? 'Kontrol ve Onay' : 'Kontrol ve Gönderim';
+$upload_submit_label = $upload_requires_review ? 'Modu Onaya Gönder' : 'Modu Gönder';
 $defaultContentAlign = (string) ($settings["user_upload_default_content_align"] ?? "center");
 $defaultContentAlign = in_array($defaultContentAlign, ["left", "center", "right"], true) ? $defaultContentAlign : "center";
 
@@ -424,6 +438,7 @@ foreach ($categoryOptions as $category) {
         'id' => (string) (int) ($category['id'] ?? 0),
         'label' => str_repeat('-- ', (int) ($category['depth'] ?? 0)) . (string) ($category['name'] ?? ''),
         'selected' => '',
+        'disabled' => !isset($uploadableCategoryIds[(int) $category['id']]),
     ];
 }
 $upload_min_title_length = (string) (int) $minTitleLength;
@@ -474,7 +489,9 @@ require_once $projectRoot . "/includes/public-header.php";
         <div class="ui-panel public-upload-card">
             <header class="upload-form-heading">
                 <div><h1>Mod Yükle</h1><p>Modunu adım adım hazırla, görsellerini ekle ve toplulukla paylaş.</p></div>
-                <span class="upload-form-status"><i class="bi bi-shield-check" aria-hidden="true"></i> Moderatör onayı</span>
+                <?php if ($upload_requires_review): ?>
+                    <span class="upload-form-status"><i class="bi bi-shield-check" aria-hidden="true"></i> Yönetim Onayından Sonra Yayınlanır</span>
+                <?php endif; ?>
             </header>
 
 
@@ -492,7 +509,7 @@ require_once $projectRoot . "/includes/public-header.php";
                         <button type="button" class="upload-wizard-step" data-step-target="4"><span>4</span><strong>Galeri ve Video</strong></button>
                         <button type="button" class="upload-wizard-step" data-step-target="5"><span>5</span><strong>Yapımcı / Sürüm</strong></button>
                         <button type="button" class="upload-wizard-step" data-step-target="6"><span>6</span><strong>İndirme Kaynakları</strong></button>
-                        <button type="button" class="upload-wizard-step" data-step-target="7"><span>7</span><strong>Kontrol ve Onay</strong></button>
+                        <button type="button" class="upload-wizard-step" data-step-target="7"><span>7</span><strong><?= $upload_review_title ?></strong></button>
                     </div>
 
                     <section class="ui-panel upload-wizard-panel is-active" data-step="1">
@@ -510,23 +527,20 @@ require_once $projectRoot . "/includes/public-header.php";
                             <div class="upload-live-hint" data-live-hint="title" aria-live="polite"></div>
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label">Kategori <span class="text-danger">*</span></label>
-                            <select name="category_id" class="form-select" required>
-                                <?php foreach (
-                                    $categoryOptions
-                                    as $category
-                                ): ?>
-                                    <option value="<?= (int) $category[
-                                        "id"
-                                    ] ?>"><?= str_repeat(
-    "— ",
-    (int) ($category["depth"] ?? 0),
-) . htmlspecialchars((string) $category["name"]) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                            <div class="upload-field-rules">
-                                <span><i class="bi bi-asterisk"></i> Zorunlu secim</span>
+                            <label class="form-label" for="upload-category">Kategori <span class="text-danger">*</span></label>
+                            <div class="upload-category-control">
+                                <i class="bi bi-folder2-open upload-category-icon" aria-hidden="true"></i>
+                                <select id="upload-category" name="category_id" class="form-select" aria-describedby="upload-category-help" required>
+                                    <option value="" disabled selected>Bir kategori seçin</option>
+                                    <?php foreach ($upload_categories as $category): ?>
+                                        <option value="<?= (int) $category['id'] ?>"<?= $category['disabled'] ? ' disabled' : '' ?>><?= htmlspecialchars($category['label'], ENT_QUOTES, 'UTF-8') ?></option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
+                            <details class="upload-category-help">
+                                <summary id="upload-category-help">Hangi kategorileri seçebilirim?</summary>
+                                <p>Oyunun alt kategorileri varsa uygun olanı seç. Alt kategorisi yoksa oyun kategorisini doğrudan seçebilirsin.</p>
+                            </details>
                         </div>
                     </div>
                     </section>
@@ -688,17 +702,16 @@ require_once $projectRoot . "/includes/public-header.php";
 
                     <section class="ui-panel upload-wizard-panel" data-step="7"<?= $wizardEnabled ? " hidden" : "" ?>>
                         <div class="upload-step-eyebrow">7. Adım</div>
-                        <h2 class="upload-step-title">Kontrol ve Onaya Gönder</h2>
-                        <p class="upload-step-copy">Son kontrolden sonra içeriğiniz moderatör onayına iletilir.</p>
+                        <h2 class="upload-step-title"><?= $upload_review_title ?></h2>
+                        <p class="upload-step-copy"><?= $upload_requires_review ? 'Son kontrolden sonra içeriğiniz yönetim onayına iletilir.' : 'Son kontrolden sonra modunuzu gönderin.' ?></p>
                     <div class="public-alert-note ui-alert">
                         <i class="bi bi-shield-check"></i>
                         <div>
                             <strong>Güvenli İçerik Politikası</strong><br>
-                            Yüklediğiniz içerikler moderatör onayından geçtikten sonra yayına alınır. Lütfen telif haklarına ve site kurallarına uyunuz.
+                            Lütfen telif haklarına ve site kurallarına uyunuz.
                         </div>
                     </div>
-                    <div class="upload-review-list" aria-label="Onay öncesi hatırlatmalar">
-                        <div><i class="bi bi-send-check"></i><span>İçerik moderatör onayına gönderilecek.</span></div>
+                    <div class="upload-review-list" aria-label="Gönderim öncesi hatırlatmalar">
                         <div><i class="bi bi-asterisk"></i><span>Zorunlu alanları, kapak ve galeri kurallarını kontrol edin.</span></div>
                         <div><i class="bi bi-shield-lock"></i><span>Telif hakları, güvenli içerik ve site politikasına uygunluk sizin sorumluluğunuzdadır.</span></div>
                         <?php if ($submissionRateLimit > 0 && $submissionRateWindow > 0): ?><div><i class="bi bi-clock-history"></i><span><?= (int) $submissionRateWindow ?> dakika içinde gönderim limiti: <?= (int) $submissionRateLimit ?> mod.</span></div><?php endif; ?>
@@ -726,7 +739,7 @@ require_once $projectRoot . "/includes/public-header.php";
                     </div>
                     <?php endif; ?>
                     <div class="public-actions upload-final-actions">
-                        <button type="submit" class="btn-submit-mod" data-loading-label="Gönderiliyor..."><i class="bi bi-send-check"></i> Onaya Gönder</button>
+                        <button type="submit" class="btn-submit-mod" data-loading-label="Gönderiliyor..."><i class="bi bi-send-check"></i> <?= $upload_submit_label ?></button>
                         <a href="<?= $baseUri ?>/index.php" class="btn-cancel-mod">Geri Dön / İptal</a>
                     </div>
                     </section>
@@ -741,7 +754,7 @@ require_once $projectRoot . "/includes/public-header.php";
                     </div>
 
                     <div class="public-actions">
-                        <button type="submit" class="btn-submit-mod"><i class="bi bi-send-check"></i> Modu Onaya Sun</button>
+                        <button type="submit" class="btn-submit-mod"><i class="bi bi-send-check"></i> <?= $upload_submit_label ?></button>
                         <a href="<?= $baseUri ?>/index.php" class="btn-cancel-mod">İptal Et</a>
                     </div>
                 </form>

@@ -13,7 +13,7 @@
 <div class="layout grid grid--{layout_mode}">
 {raw:sidebar_left}
 
-<section class="content content-area vstack gap-4">
+<section class="content content-area ui-stack">
 {raw:content}
 </section>
 

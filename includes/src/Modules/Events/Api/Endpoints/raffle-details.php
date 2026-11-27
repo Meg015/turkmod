@@ -18,7 +18,7 @@ $stmt = $pdo->prepare("SELECT r.*,
         (SELECT COUNT(*) FROM events_raffle_entries e WHERE e.raffle_id = r.id) AS entry_count,
         (SELECT COUNT(*) FROM events_raffle_entries e WHERE e.raffle_id = r.id AND e.user_id = ?) AS user_entries
     FROM events_raffles r
-    WHERE r.id = ? AND r.is_active = 1
+    WHERE r.id = ? AND r.is_active = 1 AND r.status IN ('active', 'closed', 'drawn')
     LIMIT 1");
 $stmt->execute([$userId, $raffleId]);
 $raffle = $stmt->fetch(PDO::FETCH_ASSOC);

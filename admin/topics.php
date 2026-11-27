@@ -25,6 +25,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $pdo) {
     }
 
     $postAction = trim((string) ($_POST['action'] ?? ''));
+    if (($_POST['bulk_action'] ?? '') === 'purge_trash') {
+        $trashUrl = 'topics.php?view=deleted';
+        if (!adminCurrentUserCan('topics.delete')) {
+            adminDenyAction('Çöp kutusunu boşaltmak için konu silme izni gerekir.', $trashUrl);
+        }
+        if (($_POST['purge_confirmed'] ?? '') !== '1') {
+            flash('error', 'Çöp kutusunu boşaltmak için kalıcı silmeyi onaylayın.');
+            header('Location: ' . $trashUrl);
+            exit;
+        }
+
+        try {
+            $result = (new \App\Modules\TopicWorkflow\Services\TopicTrashService())->purge($pdo, (string) $baseUri);
+            $deletedCount = $result['deleted'];
+            $failedCount = $result['failed'];
+            if ($deletedCount > 0) {
+                logActivity($pdo, 'topic_bulk_purge', 'topic', null, ['count' => $deletedCount, 'scope' => 'trash']);
+                adminAuditLogger()->logAction($pdo, 'topic_bulk_purge', 'topic', 0, 'Konu çöp kutusu boşaltıldı', [], $result, false);
+            }
+            if ($failedCount > 0) {
+                flash('warning', "$deletedCount konu silindi. $failedCount konu silinemedi. Çöp kutusunu kontrol edin.");
+            } else {
+                flash('success', $deletedCount > 0 ? "$deletedCount konu kalıcı olarak silindi." : 'Çöp kutusu zaten boş.');
+            }
+        } catch (Throwable $e) {
+            flash('error', safeErrorMessage($e, 'Çöp kutusu boşaltılırken bir hata oluştu. Kalan konuları kontrol edin.'));
+        }
+        header('Location: ' . $trashUrl);
+        exit;
+    }
+
     if ($postAction === 'moderation_action') {
         if (!adminCurrentUserCan('topics.edit')) {
             adminDenyAction('Konu moderasyonu icin gerekli izin hesabiniza tanimlanmamis.', 'topics.php');

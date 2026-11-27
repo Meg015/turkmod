@@ -24,18 +24,24 @@ function eventsAuditLogRedirectUrl(): string
     return $path . ($query !== [] ? '?' . http_build_query($query) : '');
 }
 
-// eventsAdminStyles moved down to avoid HTML output before AJAX response
 $ready = eventsTablesReady($pdo ?? null);
 if ($ready) {
     eventsEnsureAuditLogTable($pdo ?? null);
 }
 $auditReady = $ready && eventsTableExists($pdo ?? null, 'events_audit_log');
 $rows = [];
+$subjectNames = [];
+$loadFailed = false;
 $totalRows = 0;
 $perPage = function_exists('adminPaginationPerPage') ? adminPaginationPerPage() : 10;
 $currentPage = max(1, (int)($_GET['p'] ?? 1));
+$actions = ['all' => 'Tüm İşlemler', 'creates' => 'Oluşturma ve Katılım', 'updates' => 'Güncelleme ve Etkinleştirme', 'deletes' => 'Silme, İptal ve Pasifleştirme', 'errors' => 'Hatalar'];
+$dates = ['all' => 'Tüm Zamanlar', '24h' => 'Son 24 Saat', '7d' => 'Son 7 Gün', '30d' => 'Son 30 Gün'];
 $filterAction = is_scalar($_GET['action'] ?? null) ? (string)$_GET['action'] : 'all';
 $filterDate = is_scalar($_GET['date'] ?? null) ? (string)$_GET['date'] : 'all';
+$filterAction = isset($actions[$filterAction]) ? $filterAction : 'all';
+$filterDate = isset($dates[$filterDate]) ? $filterDate : 'all';
+$hasFilters = $filterAction !== 'all' || $filterDate !== 'all';
 
 if ($auditReady) {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['_events_action'] ?? '') === 'clear_logs') {
@@ -44,10 +50,10 @@ if ($auditReady) {
             'scope' => 'all',
             'allowed_scopes' => ['all'],
             'permission' => 'events.manage',
-            'permission_message' => 'Etkinlik loglarını temizlemek için gerekli izin hesabınıza tanımlanmamış.',
+            'permission_message' => 'Etkinlik işlem kayıtlarını temizlemek için gerekli izin hesabınıza tanımlanmamış.',
             'redirect_url' => eventsAuditLogRedirectUrl(),
             'ready' => $auditReady,
-            'ready_message' => 'Etkinlik audit log tablosu hazır olmadığı için temizleme yapılamadı.',
+            'ready_message' => 'Etkinlik işlem kayıtları hazır olmadığı için temizleme yapılamadı.',
             'source' => 'admin_events_audit_log',
             'activity_subject' => 'events',
             'delete' => static function (PDO $pdo): int {
@@ -59,20 +65,11 @@ if ($auditReady) {
                 eventsAuditLog($pdo, 'audit_log_clear', 'events_audit_log', null, ['source' => 'admin_events_audit_log']);
             },
             'success_message' => 'Eski kayıtlar temizlendi.',
-            'error_prefix' => 'Etkinlik audit logları temizlenemedi: ',
+            'error_prefix' => 'Etkinlik işlem kayıtları temizlenemedi: ',
         ]);
     }
 
     try {
-        $allowedActions = ['all', 'creates', 'updates', 'deletes', 'errors'];
-        $allowedDates = ['all', '24h', '7d', '30d'];
-        if (!in_array($filterAction, $allowedActions, true)) {
-            $filterAction = 'all';
-        }
-        if (!in_array($filterDate, $allowedDates, true)) {
-            $filterDate = 'all';
-        }
-
         $whereSql = "1=1";
         $whereParams = [];
 
@@ -84,7 +81,7 @@ if ($auditReady) {
             } elseif ($filterAction === 'creates') {
                 $whereSql .= " AND (l.action LIKE '%create%' OR l.action LIKE '%add%' OR l.action LIKE '%join%' OR l.action LIKE '%claim%' OR l.action LIKE '%spin%' OR l.action LIKE '%entry%')";
             } elseif ($filterAction === 'updates') {
-                $whereSql .= " AND (l.action LIKE '%update%' OR l.action LIKE '%edit%' OR l.action LIKE '%config%' OR l.action LIKE '%activate%' OR l.action LIKE '%save%')";
+                $whereSql .= " AND (l.action LIKE '%update%' OR l.action LIKE '%edit%' OR l.action LIKE '%config%' OR l.action LIKE '%activate%' OR l.action LIKE '%save%') AND l.action NOT LIKE '%deactivate%'";
             }
         }
 
@@ -102,6 +99,8 @@ if ($auditReady) {
         $stmtTotal->execute($whereParams);
         $totalRows = (int)$stmtTotal->fetchColumn();
 
+        $totalPages = max(1, (int)ceil($totalRows / $perPage));
+        $currentPage = min($currentPage, $totalPages);
         $offset = ($currentPage - 1) * $perPage;
 
         $stmtRows = $pdo->prepare("SELECT l.*, u.username AS user_name FROM events_audit_log l LEFT JOIN users u ON u.id = l.user_id WHERE $whereSql ORDER BY l.id DESC LIMIT $perPage OFFSET $offset");
@@ -117,7 +116,6 @@ if ($auditReady) {
             }
         }
 
-        $subjectNames = [];
         foreach ($lookups as $st => $idsArr) {
             $ids = array_keys($idsArr);
             $idList = implode(',', array_map('intval', $ids));
@@ -143,74 +141,74 @@ if ($auditReady) {
                     $q = $pdo->query("SELECT id, username FROM users WHERE id IN ($idList)")->fetchAll(PDO::FETCH_KEY_PAIR);
                     foreach ($q as $id => $val) $subjectNames[$st][$id] = $val;
                 } elseif ($st === 'user_reward') {
-                    $q = $pdo->query("SELECT ur.id, u.username FROM events_user_rewards ur LEFT JOIN users u ON u.id = ur.user_id WHERE ur.id IN ($idList)")->fetchAll(PDO::FETCH_KEY_PAIR);
+                    $q = $pdo->query("SELECT ur.id, CONCAT_WS(' · ', ur.reward_name, u.username) FROM events_user_rewards ur LEFT JOIN users u ON u.id = ur.user_id WHERE ur.id IN ($idList)")->fetchAll(PDO::FETCH_KEY_PAIR);
                     foreach ($q as $id => $val) $subjectNames[$st][$id] = $val;
                 }
             } catch (Throwable $e) { error_log('[silent-catch] ' . $e->getMessage()); }
         }
     } catch (Throwable $e) {
+        $loadFailed = true;
         eventsErrorLog($pdo, 'Audit admin list failed.', ['error' => $e->getMessage()], 'WARNING');
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
+$canClearLogs = $auditReady && adminCurrentUserCan('events.manage');
+$activityLabels = eventsAllowedActivityTypes();
 ?>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="audit-log">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
-        'Audit Logları',
-        'Etkinlik modülü içinde gerçekleşen yönetim ve kullanıcı işlemlerini işlem, kullanıcı, konu, IP ve tarih bilgisiyle inceleyin.',
+        'Etkinlik İşlem Kayıtları',
+        'Çekiliş, çark, görev ve ödül işlemlerinin kim tarafından ve ne zaman yapıldığını inceleyin.',
         'bi-journal-check'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
     <div class="admin-card ui-events-admin-panel ui-panel logs-list-card">
-        <?php
-        echo '<div class="ui-events-audit-toolbar logs-toolbar-shell logs-toolbar-head">';
-
-        // Filter Form
-        echo '<form method="get" class="ui-events-audit-filter-form logs-filter-form ui-admin-filter-row admin-log-filter-form">';
-        echo '<select name="action" class="ui-events-compact-input ui-events-audit-select">';
-        $actions = ['all' => 'Tüm İşlemler', 'creates' => 'Oluşturmalar', 'updates' => 'Güncellemeler', 'deletes' => 'Silmeler', 'errors' => 'Hatalar'];
-        foreach ($actions as $k => $v) {
-            $sel = (($filterAction ?? '') === $k) ? ' selected' : '';
-            echo '<option value="' . e($k) . '"' . $sel . '>' . e($v) . '</option>';
-        }
-        echo '</select>';
-
-        echo '<select name="date" class="ui-events-compact-input ui-events-audit-select">';
-        $dates = ['all' => 'Tüm Zamanlar', '24h' => 'Son 24 Saat', '7d' => 'Son 7 Gün', '30d' => 'Son 30 Gün'];
-        foreach ($dates as $k => $v) {
-            $sel = (($filterDate ?? '') === $k) ? ' selected' : '';
-            echo '<option value="' . e($k) . '"' . $sel . '>' . e($v) . '</option>';
-        }
-        echo '</select>';
-
-        echo '<button type="submit" class="ui-admin-btn ui-admin-btn-primary ui-admin-btn-sm">Filtrele</button>';
-        if (($filterAction ?? 'all') !== 'all' || ($filterDate ?? 'all') !== 'all') {
-            echo '<a href="?" class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-sm ui-events-audit-clear-link">Temizle</a>';
-        }
-        echo '</form>';
-
-        // Clear Button
-        if ($auditReady && ($totalRows > 0 || ($filterAction ?? 'all') === 'all')) {
-            echo '<form method="post">
-                <input type="hidden" name="_events_action" value="clear_logs">
-                ' . csrf_field() . '
-                <button type="submit" class="ui-admin-btn ui-admin-btn-danger ui-admin-btn-sm"><i class="bi bi-trash"></i> Logları Temizle</button>
-            </form>';
-        }
-        echo '</div>';
-        ?>
+        <div class="ui-events-audit-toolbar">
+            <form method="get" class="ui-events-audit-filter-form">
+                <label class="ui-events-audit-field">
+                    <span>İşlem türü</span>
+                    <select name="action" class="ui-events-compact-input">
+                        <?php foreach ($actions as $key => $label): ?>
+                            <option value="<?= e($key) ?>"<?= $filterAction === $key ? ' selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <label class="ui-events-audit-field">
+                    <span>Tarih aralığı</span>
+                    <select name="date" class="ui-events-compact-input">
+                        <?php foreach ($dates as $key => $label): ?>
+                            <option value="<?= e($key) ?>"<?= $filterDate === $key ? ' selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
+                <div class="ui-events-audit-actions">
+                    <button type="submit" class="ui-admin-btn ui-admin-btn-primary ui-admin-btn-sm">Filtrele</button>
+                    <?php if ($canClearLogs): ?>
+                        <?= adminRenderLogClearTrigger(['label' => 'Logları Temizle', 'base_class' => 'ui-admin-btn ui-admin-btn-danger-outline ui-admin-btn-sm']) ?>
+                    <?php endif; ?>
+                    <?php if ($hasFilters): ?>
+                        <a href="?" class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-sm">Filtreleri Sıfırla</a>
+                    <?php endif; ?>
+                </div>
+            </form>
+            <?php if ($auditReady && !$loadFailed): ?>
+                <span class="ui-events-audit-count"><?= number_format($totalRows, 0, ',', '.') ?> <?= $hasFilters ? 'eşleşen kayıt' : 'kayıt' ?></span>
+            <?php endif; ?>
+        </div>
         <div class="card-body ui-events-table-wrap ui-events-admin-table-wrap ui-panel__body ui-table-wrap ui-surface admin-log-table-wrap">
             <?php if (!$auditReady): ?>
-                <?php eventsAdminEmptyState('bi-database-x', 'Audit Log Tablosu Hazır Değil', 'events_audit_log tablosu bulunamadı. Veritabanı şemasını tamamladıktan sonra işlem kayıtları burada görünecek.'); ?>
+                <?php eventsAdminEmptyState('bi-database-x', 'İşlem Kayıtları Hazır Değil', 'Etkinlik modülünün veritabanı kurulumu tamamlandığında kayıtlar burada görünecek.'); ?>
+            <?php elseif ($loadFailed): ?>
+                <?php eventsAdminEmptyState('bi-exclamation-triangle', 'İşlem Kayıtları Yüklenemedi', 'Sayfayı yenileyerek tekrar deneyin.'); ?>
             <?php elseif ($rows === []): ?>
-                <?php eventsAdminEmptyState('bi-journal-x', 'Kayıt Bulunamadı', 'Henüz sistemde bir audit (işlem) kaydı yok.'); ?>
+                <?php eventsAdminEmptyState('bi-journal-x', $hasFilters ? 'Filtreye Uygun Kayıt Bulunamadı' : 'Henüz İşlem Kaydı Yok', $hasFilters ? 'İşlem türünü veya tarih aralığını değiştirin.' : 'Etkinlik işlemleri gerçekleştiğinde burada görünecek.'); ?>
             <?php else: ?>
                 <table class="ui-events-table admin-log-table">
-                    <thead><tr><th>İşlem</th><th>Kullanıcı</th><th>Konu</th><th>IP</th><th>Tarih</th></tr></thead>
+                    <thead><tr><th scope="col">İşlem</th><th scope="col">İşlemi Yapan</th><th scope="col">İlgili Kayıt</th><th scope="col">IP Adresi</th><th scope="col">Tarih ve Saat</th></tr></thead>
                     <tbody>
                     <?php foreach ($rows as $row): ?>
                         <?php
@@ -218,145 +216,67 @@ eventsAdminStyles($baseUri ?? '');
                         $iconClass = 'info';
                         $icon = 'bi-journal-text';
 
-                        if (str_contains($actionRaw, 'update') || str_contains($actionRaw, 'edit') || str_contains($actionRaw, 'settings') || str_contains($actionRaw, 'config')) {
+                        if (str_contains($actionRaw, 'fail') || str_contains($actionRaw, 'error')) {
+                            $iconClass = 'danger';
+                            $icon = 'bi-exclamation-triangle';
+                        } elseif (str_contains($actionRaw, 'update') || str_contains($actionRaw, 'edit') || str_contains($actionRaw, 'settings') || str_contains($actionRaw, 'config')) {
                             $iconClass = 'info';
                             $icon = 'bi-pencil';
+                        } elseif (str_contains($actionRaw, 'delete') || str_contains($actionRaw, 'remove') || $actionRaw === 'audit_log_clear') {
+                            $iconClass = 'danger';
+                            $icon = 'bi-trash';
+                        } elseif (str_contains($actionRaw, 'cancel') || str_contains($actionRaw, 'reject') || str_contains($actionRaw, 'deactivate')) {
+                            $iconClass = 'danger';
+                            $icon = 'bi-x-circle';
                         } elseif (str_contains($actionRaw, 'create') || str_contains($actionRaw, 'add') || str_contains($actionRaw, 'join') || str_contains($actionRaw, 'spin') || str_contains($actionRaw, 'claim')) {
                             $iconClass = 'success';
                             $icon = 'bi-check-circle';
-                        } elseif (str_contains($actionRaw, 'delete') || str_contains($actionRaw, 'remove') || str_contains($actionRaw, 'reject')) {
-                            $iconClass = 'danger';
-                            $icon = 'bi-trash';
-                        } elseif (str_contains($actionRaw, 'fail') || str_contains($actionRaw, 'error')) {
-                            $iconClass = 'danger';
-                            $icon = 'bi-exclamation-triangle';
                         }
 
-                        $actionMap = [
-                            'wheel_config_update' => 'Çark Ayarları Güncellendi',
-                            'wheel_reward_create' => 'Çark Ödülü Oluşturuldu',
-                            'wheel_reward_update' => 'Çark Ödülü Güncellendi',
-                            'wheel_reward_deactivate' => 'Çark Ödülü Pasifleştirildi',
-                            'wheel_spin_delete' => 'Çark Kaydı Silindi',
-                            'wheel_user_spins_delete' => 'Kullanıcı Çark Kayıtları Silindi',
-                            'wheel_all_spins_delete' => 'Tüm Çark Kayıtları Silindi',
-                            'raffle_entry_manual' => 'Çekiliş Katılımı Alındı',
-                            'raffle_create' => 'Çekiliş Oluşturuldu',
-                            'raffle_update' => 'Çekiliş Güncellendi',
-                            'raffle_cancel' => 'Çekiliş İptal Edildi',
-                            'raffle_draw' => 'Çekiliş Çekildi',
-                            'reward_expired' => 'Ödül Süresi Doldu',
-                            'reward_expire_sweep' => 'Süresi Dolan Ödüller Temizlendi',
-                            'task_save' => 'Görev Kaydedildi',
-                            'task_activate' => 'Görev Aktif Edildi',
-                            'task_deactivate' => 'Görev Pasifleştirildi',
-                            'task_claim' => 'Görev Ödülü Alındı',
-                            'activity_rule_update' => 'Aktivite Kuralı Güncellendi',
-                            'activity_record' => 'Aktivite Puanı Yazıldı',
-                            'activity_record_skipped_points' => 'Aktivite Puanı Atlandı',
-                            'activity_points_reversal' => 'Aktivite Puanı Geri Alındı',
-                            'login_streak_reward' => 'Günlük Giriş Serisi Ödülü',
-                            'bonus_spin_consumed' => 'Bonus Çark Hakkı Kullanıldı',
-                            'extra_spin_purchased' => 'Ekstra Çark Hakkı Alındı',
-                            'low_stock_alert' => 'Düşük Stok Uyarısı',
-                            'audit_log_clear' => 'Audit Log Temizlendi',
-                            'config_update' => 'Ayarlar Güncellendi',
-                            'wheel_spin' => 'Çark Çevrildi',
-                            'raffle_join' => 'Çekilişe Katılındı',
-                            'reward_claim' => 'Ödül Alındı',
-                            'reward_cancel' => 'Ödül İptal Edildi',
-                            'pool_item_create' => 'Ödül Kataloğa Eklendi',
-                            'pool_item_update' => 'Katalog Ödülü Güncellendi',
-                            'create' => 'Oluşturuldu',
-                            'update' => 'Güncellendi',
-                            'delete' => 'Silindi',
-                            'edit' => 'Düzenlendi',
-                            'add' => 'Eklendi',
-                            'remove' => 'Kaldırıldı'
-                        ];
-
-                        $wordMap = [
-                            'activate' => 'Aktifleştirme', 'deactivate' => 'Pasifleştirme', 'save' => 'Kaydetme',
-                            'activity' => 'Aktivite', 'rule' => 'Kural', 'record' => 'Kayıt', 'skipped' => 'Atlandı',
-                            'bonus' => 'Bonus', 'extra' => 'Ekstra', 'purchased' => 'Satın Alındı', 'stock' => 'Stok',
-                            'alert' => 'Uyarı', 'clear' => 'Temizleme', 'streak' => 'Seri', 'manual' => 'Manuel',
-                            'config' => 'Ayar', 'update' => 'Güncelleme', 'create' => 'Oluşturma', 'delete' => 'Silme',
-                            'edit' => 'Düzenleme', 'add' => 'Ekleme', 'remove' => 'Kaldırma', 'wheel' => 'Çark',
-                            'spin' => 'Çevirme', 'raffle' => 'Çekiliş', 'join' => 'Katılma', 'reward' => 'Ödül',
-                            'claim' => 'Talep', 'fail' => 'Başarısız', 'error' => 'Hata', 'user' => 'Kullanıcı',
-                            'pool' => 'Havuz', 'task' => 'Görev', 'rewards' => 'Ödülleri', 'raffles' => 'Çekilişler',
-                            'pools' => 'Havuzlar', 'tasks' => 'Görevler', 'events' => 'Etkinlik', 'item' => 'Öğe', 'items' => 'Öğeler',
-                            'cancel' => 'İptal', 'draw' => 'Çekim', 'entries' => 'Kayıtlar', 'points' => 'Puan', 'history' => 'Geçmiş'
-                        ];
-
-                        if (isset($actionMap[$actionRaw])) {
-                            $actionTitle = $actionMap[$actionRaw];
-                        } else {
-                            $words = explode('_', $actionRaw);
-                            $translated = array_map(fn($w) => $wordMap[$w] ?? ucfirst($w), $words);
-                            $actionTitle = implode(' ', $translated);
-                        }
-
+                        $actionTitle = eventsAdminAuditActionLabel($actionRaw);
                         $subjectType = (string)($row['subject_type'] ?? '');
                         $subjectId = (string)($row['subject_id'] ?? '');
 
-                        $subjectMap = [
-                            'activity_rule' => 'Aktivite Kuralı',
-                            'bonus_spin' => 'Bonus Çark Hakkı',
-                            'wheel' => 'Çark',
-                            'events_config' => 'Etkinlik Ayarları',
-                            'events_wheel_rewards' => 'Çark Ödülü',
-                            'events_raffles' => 'Çekiliş',
-                            'events_pools' => 'Ödül Havuzu',
-                            'events_tasks' => 'Görev',
-                            'user_reward' => 'Kullanıcı Ödülü',
-                            'pool_item' => 'Katalog Ödülü',
-                            'events_audit_log' => 'İşlem Kaydı'
-                        ];
+                        $subjectLabel = $subjectType !== '' ? eventsAdminAuditSubjectLabel($subjectType) : '—';
+                        $subjectReference = $subjectLabel . ($subjectId !== '' ? ' #' . $subjectId : '');
+                        $resolvedName = (string)($subjectNames[$subjectType][$subjectId] ?? '');
+                        if ($subjectType === 'activity_rule') {
+                            $resolvedName = $activityLabels[$resolvedName] ?? $resolvedName;
+                        }
+                        $actorId = (int)($row['user_id'] ?? 0);
+                        $actor = $row['user_name'] ?? ($actorId > 0 ? 'Kullanıcı #' . $actorId : 'Sistem');
 
-                        $subjectMap += [
-                            'wheel_reward' => "\u{00C7}ark \u{00D6}d\u{00FC}l\u{00FC}",
-                            'raffle' => "\u{00C7}ekili\u{015F}",
-                            'task' => "G\u{00F6}rev",
-                            'wheel_spin' => "\u{00C7}ark Ge\u{00E7}mi\u{015F}i",
-                            'wheel_spins' => "\u{00C7}ark Ge\u{00E7}mi\u{015F}i",
-                        ];
-
-                        $subjectStr = '';
-                        if ($subjectType) {
-                            if (isset($subjectMap[$subjectType])) {
-                                $subjectName = $subjectMap[$subjectType];
-                            } else {
-                                $words = explode('_', str_replace('events_', '', $subjectType));
-                                $translated = array_map(fn($w) => $wordMap[$w] ?? ucfirst($w), $words);
-                                $subjectName = implode(' ', $translated);
+                        $actionDetails = [];
+                        if (in_array($actionRaw, ['activity_record', 'activity_record_skipped_points', 'activity_points_reversal', 'activity_rule_update'], true)) {
+                            $details = json_decode((string)($row['details'] ?? ''), true);
+                            $activity = $details['activity_type'] ?? '';
+                            if (is_string($activity) && isset($activityLabels[$activity])) {
+                                $actionDetails[] = $activityLabels[$activity];
                             }
-
-                            $resolvedName = '';
-                            if ($subjectId) {
-                                $resolvedName = $subjectNames[$subjectType][$subjectId] ?? '';
+                            if (in_array($actionRaw, ['activity_record', 'activity_points_reversal'], true) && is_numeric($details['points'] ?? null)) {
+                                $actionDetails[] = sprintf('%+d puan', (int)$details['points']);
                             }
-
-                            $subjectStr = '<div class="ui-events-subject-inline">';
-                            if ($resolvedName) {
-                                $subjectStr .= '<span class="ui-events-badge ui-events-badge-info">' . e($subjectName) . ' <span class="ui-events-subject-separator">&bull;</span> ' . e($resolvedName) . '</span>';
-                            } else {
-                                $subjectStr .= '<span class="ui-events-badge ui-events-badge-info">' . e($subjectName) . '</span>';
-                            }
-                            $subjectStr .= '</div>';
-                        } else {
-                            $subjectStr = '<span class="ui-events-badge ui-events-badge-muted">Sistem Konfigürasyonu</span>';
                         }
                         ?>
                         <tr>
                             <td>
                                 <span class="ui-admin-badge ui-admin-badge-<?= $iconClass ?> ui-events-admin-badge-inline">
-                                    <i class="bi <?= $icon ?>"></i> <?= e($actionTitle) ?>
+                                    <i class="bi <?= $icon ?>" aria-hidden="true"></i> <?= e($actionTitle) ?>
                                 </span>
+                                <?php if ($actionDetails !== []): ?>
+                                    <span class="ui-events-audit-detail"><?= e(implode(' · ', $actionDetails)) ?></span>
+                                <?php endif; ?>
                             </td>
-                            <td><?= e((string)($row['user_name'] ?? '-')) ?></td>
-                            <td><?= $subjectStr ?></td>
-                            <td class="ui-events-admin-code-cell"><?= e((string)($row['ip_address'] ?? '-')) ?></td>
+                            <td><?= e((string)$actor) ?></td>
+                            <td>
+                                <?php if ($resolvedName !== ''): ?>
+                                    <strong><?= e($resolvedName) ?></strong>
+                                    <span class="ui-events-audit-detail"><?= e($subjectReference) ?></span>
+                                <?php else: ?>
+                                    <?= e($subjectReference) ?>
+                                <?php endif; ?>
+                            </td>
+                            <td class="ui-events-admin-code-cell"><?= e((string)(($row['ip_address'] ?? '') ?: '—')) ?></td>
                             <td><?= e(eventsFormatDateTime((string)$row['created_at'])) ?></td>
                         </tr>
                     <?php endforeach; ?>
@@ -364,13 +284,12 @@ eventsAdminStyles($baseUri ?? '');
                 </table>
                 <?php if ($totalRows > $perPage): ?>
                     <?php
-                    $totalPages = max(1, (int)ceil($totalRows / $perPage));
                     $paginationQuery = $_GET;
                     unset($paginationQuery['p']);
                     $paginationBaseUrl = '?' . (count($paginationQuery) > 0 ? http_build_query($paginationQuery) . '&' : '') . 'p=';
                     echo adminRenderPagination($totalPages, $currentPage, static fn (int $targetPage): string => $paginationBaseUrl . $targetPage, [
                         'wrapper_class' => 'ui-events-audit-pagination',
-                        'aria_label' => 'Etkinlik audit log sayfalama',
+                        'aria_label' => 'Etkinlik işlem kayıtları sayfaları',
                     ]);
                     ?>
                 <?php endif; ?>
@@ -378,3 +297,9 @@ eventsAdminStyles($baseUri ?? '');
         </div>
     </div>
 </div>
+<?php if ($canClearLogs): ?>
+    <?php adminRenderLogClearModal([
+        'form_action' => eventsAuditLogRedirectUrl(),
+        'hidden_fields' => [['name' => '_events_action', 'value' => 'clear_logs']],
+    ]); ?>
+<?php endif; ?>

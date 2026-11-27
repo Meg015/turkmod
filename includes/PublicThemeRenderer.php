@@ -58,11 +58,13 @@ final class PublicThemeRenderer
         $categoryMenuItems = self::categoryMenuItems($categoryNodes, $activeCategorySlug, 'sidebar', $baseUri, $pdo);
         $headerCategoryMenuItems = self::categoryMenuItems($categoryNodes, $activeCategorySlug, 'topbar', $baseUri, $pdo);
 
-        $isEventsRequest = preg_match('~(?:^|/)events(?:/|$)~', '/' . trim((string) parse_url($currentRequestUri, PHP_URL_PATH), '/')) === 1;
+        $eventsPath = routePublicStaticPath('events', $settings);
+        $isEventsRequest = self::isEventsRoute($currentRequestUri, $baseUri, $eventsPath);
         $pageKey = !empty($context['is_not_found']) ? 'not_found' : self::pageKey($currentScript, $isEventsRequest, $currentRequestUri);
-        $redirectPath = (string) parse_url((string) ($_GET['redirect'] ?? ''), PHP_URL_PATH);
-        $isEventsLoginRedirect = in_array($currentScript, ['login.php', 'giris'], true)
-            && preg_match('~(?:^|/)events(?:/|$)~', '/' . trim($redirectPath, '/')) === 1;
+        $context['events_asset_path'] = '/' . $eventsPath . '/assets/';
+        $redirect = $_GET['redirect'] ?? '';
+        $isEventsLoginRedirect = $pageKey === 'login' && is_string($redirect)
+            && self::isEventsRoute($redirect, $baseUri, $eventsPath);
         $focusPageKeys = array_values(array_unique(array_merge(
             ['download', 'events', 'profile', 'public_profile', 'upload_topic', 'edit_topic', 'notifications', 'messages', 'leaderboard', 'contact', 'static_page', 'not_found'],
             ThemeMetadata::authFocusPageKeys($themeManager),
@@ -135,39 +137,40 @@ final class PublicThemeRenderer
         $headerVars['notifications_has_unread'] = $unreadCount > 0;
         $headerVars['notifications_unread_count_text'] = $unreadCount > 99 ? '99+' : (string) $unreadCount;
         $headerVars['notifications_badge_enabled'] = !empty($topbarUnreadState['notifications_show_badge']) ? '1' : '0';
+        $headerVars['notifications_realtime_enabled'] = !empty($topbarUnreadState['notifications_realtime_enabled']) ? '1' : '0';
         $headerVars['messages_has_unread'] = $unreadMessagesCount > 0;
         $headerVars['messages_unread_count_text'] = $unreadMessagesCount > 99 ? '99+' : (string) $unreadMessagesCount;
 
         $footerData = self::buildFooterData($context);
-        if ($pageKey === 'leaderboard') {
-            $footerData['footer_copyright'] = 'TürkMod. Tüm hakları saklıdır.';
-        }
-        $sidebarConfig = function_exists('sidebarBuilderConfigFromSettings') ? sidebarBuilderConfigFromSettings($settings) : [];
-        $sidebarSourceVars = array_merge($headerVars, $footerData, [
-            'page_key' => $pageKey,
-            'logged_in' => $isLoggedIn,
-            'user_name' => $userName,
-            'current_topic' => isset($pageVars['topic']) && is_array($pageVars['topic']) ? $pageVars['topic'] : [],
-            'current_category_id' => (int) ($pageVars['category_id'] ?? $pageVars['categoryId'] ?? ($pageVars['category']['id'] ?? 0)),
-            'current_category_slug' => (string) ($pageVars['category_slug'] ?? ($pageVars['category']['slug'] ?? '')),
-        ]);
-        $leftSidebarVars = function_exists('sidebarBuilderAreaTemplateVars')
-            ? sidebarBuilderAreaTemplateVars($pdo instanceof PDO ? $pdo : null, $settings, $sidebarConfig, 'left', $pageKey, $sidebarSourceVars)
-            : ['has_sidebar_widgets' => true, 'sidebar_global_enabled' => true];
-        $rightSidebarVars = function_exists('sidebarBuilderAreaTemplateVars')
-            ? sidebarBuilderAreaTemplateVars($pdo instanceof PDO ? $pdo : null, $settings, $sidebarConfig, 'right', $pageKey, $sidebarSourceVars)
-            : ['has_sidebar_widgets' => true, 'sidebar_global_enabled' => true];
+        $leftSidebarVars = $rightSidebarVars = [];
+        $showLeftSidebar = $showRightSidebar = false;
+        if (!$isFocusLayout) {
+            $sidebarConfig = function_exists('sidebarBuilderConfigFromSettings') ? sidebarBuilderConfigFromSettings($settings) : [];
+            $sidebarSourceVars = array_merge($headerVars, $footerData, [
+                'page_key' => $pageKey,
+                'logged_in' => $isLoggedIn,
+                'user_name' => $userName,
+                'current_topic' => isset($pageVars['topic']) && is_array($pageVars['topic']) ? $pageVars['topic'] : [],
+                'current_category_id' => (int) ($pageVars['category_id'] ?? $pageVars['categoryId'] ?? ($pageVars['category']['id'] ?? 0)),
+                'current_category_slug' => (string) ($pageVars['category_slug'] ?? ($pageVars['category']['slug'] ?? '')),
+            ]);
+            $leftSidebarVars = function_exists('sidebarBuilderAreaTemplateVars')
+                ? sidebarBuilderAreaTemplateVars($pdo instanceof PDO ? $pdo : null, $settings, $sidebarConfig, 'left', $pageKey, $sidebarSourceVars)
+                : ['has_sidebar_widgets' => true, 'sidebar_global_enabled' => true];
+            $rightSidebarVars = function_exists('sidebarBuilderAreaTemplateVars')
+                ? sidebarBuilderAreaTemplateVars($pdo instanceof PDO ? $pdo : null, $settings, $sidebarConfig, 'right', $pageKey, $sidebarSourceVars)
+                : ['has_sidebar_widgets' => true, 'sidebar_global_enabled' => true];
 
-        $leftSidebarVars = self::sidebarListingThumbnails($leftSidebarVars, $baseUri);
-        $rightSidebarVars = self::sidebarListingThumbnails($rightSidebarVars, $baseUri);
-
-        $desktopLayout = (string) (($sidebarConfig['global']['desktop_layout'] ?? 'both'));
-        $sidebarGlobalEnabled = !empty($leftSidebarVars['sidebar_global_enabled']) || !empty($rightSidebarVars['sidebar_global_enabled']);
-        $showLeftSidebar = !$isFocusLayout && $sidebarGlobalEnabled && $desktopLayout !== 'right' && !empty($leftSidebarVars['has_sidebar_widgets']);
-        $showRightSidebar = !$isFocusLayout && $sidebarGlobalEnabled && $desktopLayout !== 'left' && !empty($rightSidebarVars['has_sidebar_widgets']);
-        if (in_array($pageKey, ['leaderboard', 'upload_topic', 'edit_topic', 'messages', 'not_found'], true)) {
-            $showLeftSidebar = false;
-            $showRightSidebar = false;
+            $desktopLayout = (string) ($sidebarConfig['global']['desktop_layout'] ?? 'both');
+            $sidebarGlobalEnabled = !empty($leftSidebarVars['sidebar_global_enabled']) || !empty($rightSidebarVars['sidebar_global_enabled']);
+            $showLeftSidebar = $sidebarGlobalEnabled && $desktopLayout !== 'right' && !empty($leftSidebarVars['has_sidebar_widgets']);
+            $showRightSidebar = $sidebarGlobalEnabled && $desktopLayout !== 'left' && !empty($rightSidebarVars['has_sidebar_widgets']);
+            if ($showLeftSidebar) {
+                $leftSidebarVars = self::sidebarListingThumbnails($leftSidebarVars, $baseUri);
+            }
+            if ($showRightSidebar) {
+                $rightSidebarVars = self::sidebarListingThumbnails($rightSidebarVars, $baseUri);
+            }
         }
 
         $GLOBALS['_public_theme_layout_mode'] = $layoutMode;
@@ -192,7 +195,11 @@ final class PublicThemeRenderer
         if ($showRightSidebar) {
             $bodyClass = trim($bodyClass . ' has-right-sidebar');
         }
-        $head = self::buildHead(array_replace($context, ['page_key' => $pageKey]));
+        $head = self::buildHead(array_replace($context, [
+            'page_key' => $pageKey,
+            'realtime_user_id' => (int) ($_SESSION['_auth_user_id'] ?? 0),
+            'realtime_endpoint' => $headerVars['public_realtime_url'],
+        ]));
         $scripts = '';
         if (function_exists('asset_url')) {
             try {
@@ -635,7 +642,8 @@ final class PublicThemeRenderer
         ];
         $pageKey = (string) ($vars['page_key'] ?? '');
         $dropInlineScripts = in_array($pageKey, ['profile', 'public_profile', 'upload_topic', 'edit_topic'], true);
-        $fragments = self::extractAssetFragments($capturedContent, $themeManager->isAssetIsolated(), $dropInlineScripts);
+        $eventAssetPath = $pageKey === 'events' ? (string) ($context['events_asset_path'] ?? '') : '';
+        $fragments = self::extractAssetFragments($capturedContent, $themeManager->isAssetIsolated(), $dropInlineScripts, $eventAssetPath);
         $content = trim($capturedContent);
         if ($pageKey === 'topic') {
             $content = self::renderTopicTemplate($themeManager, $content, $context);
@@ -800,19 +808,6 @@ final class PublicThemeRenderer
 
             return self::renderThemeErrorPanel($error, 'topic', $context);
         }
-    }
-
-    private static function renderRawPartial(ThemeManager $themeManager, string $templateKey, string $slot, string $html): string
-    {
-        if (trim($html) === '') {
-            return '';
-        }
-
-        $rendered = trim($themeManager->render($templateKey, [
-            $slot => $html,
-        ], [$slot]));
-
-        return $rendered !== '' ? $rendered : trim($html);
     }
 
     /**
@@ -1494,6 +1489,21 @@ final class PublicThemeRenderer
             '</p></section></main></body></html>';
     }
 
+    private static function isEventsRoute(string $requestUri, string $baseUri, string $eventsPath): bool
+    {
+        $path = trim(rawurldecode((string) parse_url($requestUri, PHP_URL_PATH)), '/');
+        $basePath = trim((string) parse_url($baseUri, PHP_URL_PATH), '/');
+        if ($path === $basePath) {
+            return false;
+        }
+        if ($basePath !== '' && str_starts_with($path, $basePath . '/')) {
+            $path = substr($path, strlen($basePath) + 1);
+        }
+
+        $prefix = explode('/', $path, 2)[0];
+        return $prefix === $eventsPath || $prefix === 'events';
+    }
+
     /**
      * @param array<string, mixed> $context
      */
@@ -1518,299 +1528,6 @@ final class PublicThemeRenderer
             'tasks' => 'events.tasks',
             default => 'events.index',
         };
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     * @param array<string, mixed> $pageVars
-     */
-    private static function topicDescriptionSection(array $topic, array $pageVars): string
-    {
-        $description = (string) ($pageVars['cleanTopicDescription'] ?? '');
-        if ($description === '') {
-            $description = (string) ($topic['topic_descriptions'] ?? $topic['content'] ?? '');
-            if (function_exists('topicDescriptionWithoutRepeatedTitle')) {
-                $description = topicDescriptionWithoutRepeatedTitle($description, (string) ($topic['title'] ?? ''));
-            }
-        }
-
-        $body = function_exists('sanitizeTopicHtml')
-            ? sanitizeTopicHtml($description)
-            : nl2br(htmlspecialchars(strip_tags($description), ENT_QUOTES, 'UTF-8'));
-
-        return '<section class="topic-section topic-descriptions ui-section" aria-labelledby="desc-heading">' .
-            '<h2 id="desc-heading">Açıklama</h2><div class="topic-content topic-detail-content ui-section">' .
-            $body .
-            '</div></section>';
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     */
-    private static function topicMediaSection(array $topic, string $baseUri, mixed $pdo): string
-    {
-        $settings = function_exists('getAdminSettings') ? getAdminSettings($pdo instanceof PDO ? $pdo : null) : [];
-        if (($settings['topic_detail_show_media'] ?? '1') !== '1') {
-            return '';
-        }
-
-        $mediaLinks = function_exists('getTopicMediaGallery')
-            ? getTopicMediaGallery($pdo instanceof PDO ? $pdo : null, (int) ($topic['id'] ?? 0))
-            : [];
-        if (!is_array($mediaLinks)) {
-            $mediaLinks = [];
-        }
-
-        $slides = [];
-        $others = [];
-        foreach ($mediaLinks as $url) {
-            $url = trim((string) $url);
-            if ($url === '') {
-                continue;
-            }
-
-            if (preg_match('/(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i', $url, $match) === 1) {
-                $slides[] = ['type' => 'youtube', 'id' => $match[1], 'thumb' => 'https://img.youtube.com/vi/' . $match[1] . '/mqdefault.jpg'];
-            } elseif (preg_match('/vimeo\.com\/(?:.*\/)?(\d+)/i', $url, $match) === 1) {
-                $slides[] = ['type' => 'vimeo', 'id' => $match[1], 'thumb' => ''];
-            } elseif (preg_match('/\.(mp4|webm|ogg)$/i', $url) === 1) {
-                $slides[] = ['type' => 'video', 'url' => self::absoluteMediaUrl($url, $baseUri), 'thumb' => ''];
-            } elseif (preg_match('/\.(jpg|jpeg|png|gif|webp|svg)$/i', $url) === 1) {
-                $src = self::absoluteMediaUrl($url, $baseUri);
-                $slides[] = ['type' => 'image', 'url' => $src, 'thumb' => $src];
-            } else {
-                $others[] = $url;
-            }
-        }
-
-        $html = '<section class="topic-section topic-images-videos ui-section" aria-labelledby="media-heading"><h2 id="media-heading">Resim ve Videolar</h2>';
-        if ($slides !== []) {
-            $html .= '<div class="topic-carousel"><div class="topic-carousel-main">' .
-                '<button id="ui-comment-prev" class="topic-carousel-nav topic-carousel-nav-prev" type="button" aria-label="Önceki medya"><i class="bi bi-chevron-left" aria-hidden="true"></i></button>' .
-                '<button id="ui-comment-next" class="topic-carousel-nav topic-carousel-nav-next" type="button" aria-label="Sonraki medya"><i class="bi bi-chevron-right" aria-hidden="true"></i></button>' .
-                '<div id="ui-comment-content" class="topic-carousel-content ui-section"></div>' .
-                '<div class="topic-carousel-counter" id="tcCounter" aria-live="polite">1 / ' . count($slides) . '</div></div>';
-            if (count($slides) > 1) {
-                $html .= '<div class="topic-carousel-thumbs" aria-label="Galeri önizlemeleri">';
-                foreach ($slides as $index => $slide) {
-                    $active = $index === 0 ? ' active' : '';
-                    $current = $index === 0 ? ' aria-current="true"' : '';
-                    $html .= '<button type="button" class="ui-comment-thumb' . $active . '" data-idx="' . $index . '" aria-label="Galeri görseli ' . ($index + 1) . '"' . $current . '>';
-                    if (($slide['type'] ?? '') === 'image' || ($slide['type'] ?? '') === 'youtube') {
-                        $html .= '<img src="' . htmlspecialchars((string) ($slide['thumb'] ?? ''), ENT_QUOTES, 'UTF-8') . '" alt="" title="Galeri görseli ' . ($index + 1) . '" loading="lazy" decoding="async" width="90" height="60">';
-                    } else {
-                        $html .= '<i class="bi bi-play-circle-fill" aria-hidden="true"></i>';
-                    }
-                    $html .= '</button>';
-                }
-                $html .= '</div>';
-            }
-            $html .= '</div>';
-        }
-
-        if ($others !== []) {
-            $html .= '<div class="topic-other-links mt-3">';
-            foreach ($others as $url) {
-                $html .= '<div class="topic-media-item topic-media-item-inline"><a href="' .
-                    htmlspecialchars($url, ENT_QUOTES, 'UTF-8') .
-                    '" target="_blank" rel="noopener" class="topic-media-link-inline"><i class="bi bi-link-45deg" aria-hidden="true"></i> ' .
-                    htmlspecialchars(basename($url), ENT_QUOTES, 'UTF-8') .
-                    '</a></div>';
-            }
-            $html .= '</div>';
-        }
-
-        if ($slides === [] && $others === []) {
-            $html .= '<div class="topic-media-grid ui-grid"><div class="topic-media-placeholder"><i class="bi bi-image" aria-hidden="true"></i></div><div class="topic-media-placeholder"><i class="bi bi-image" aria-hidden="true"></i></div><div class="topic-media-placeholder"><i class="bi bi-play-circle" aria-hidden="true"></i></div></div>';
-        }
-
-        return $html . '</section>';
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     * @param array<string, mixed> $pageVars
-     * @param array<string, mixed> $settings
-     */
-    private static function topicDetailsSection(array $topic, array $pageVars, string $baseUri, array $settings): string
-    {
-        if (($settings['topic_detail_show_info_panel'] ?? '1') !== '1') {
-            return '';
-        }
-
-        $category = (string) ($topic['category'] ?? 'Genel');
-        $categorySlug = (string) ($topic['category_slug'] ?? '');
-        $published = function_exists('formatAppDate')
-            ? formatAppDate((string) ($topic['published_at'] ?? $topic['created_at'] ?? 'now'), $GLOBALS['pdo'] ?? null)
-            : date('d.m.Y', strtotime((string) ($topic['published_at'] ?? $topic['created_at'] ?? 'now')) ?: time());
-        $showAuthor = ($settings['show_author_info'] ?? '1') === '1';
-        $showViews = ($settings['show_view_count'] ?? '1') === '1';
-        $views = (int) ($topic['view_count'] ?? 0);
-        $html = '<section class="topic-section topic-details ui-section" aria-labelledby="content-info-heading"><h2 id="content-info-heading">İçerik Bilgileri</h2><div class="topic-info-grid ui-grid">';
-
-        if ($showAuthor) {
-            $author = htmlspecialchars((string) ($topic['author'] ?? 'Anonim'), ENT_QUOTES, 'UTF-8');
-            $authorHtml = $author;
-            if (!empty($topic['author_id'])) {
-                $authorHtml = '<a href="' . htmlspecialchars(publicProfileUrl(['id' => (int) $topic['author_id'], 'name' => (string) ($topic['author'] ?? 'Anonim')]), ENT_QUOTES, 'UTF-8') . '">' . $author . '</a>';
-            }
-            $html .= self::topicInfoRow('bi-person-badge', 'Konu Sahibi', $authorHtml, true);
-        }
-
-        $html .= self::topicInfoRow('bi-calendar3', 'Yayın Tarihi', htmlspecialchars($published, ENT_QUOTES, 'UTF-8'), true);
-        if (!empty($topic['author_topic']) || !empty($topic['topic_version'])) {
-            $html .= self::topicInfoRow('bi-tools', 'Mod Yapımcısı', htmlspecialchars((string) ($topic['author_topic'] ?? '-'), ENT_QUOTES, 'UTF-8'), true);
-            $html .= self::topicInfoRow('bi-controller', 'Oyun Sürümü', htmlspecialchars((string) ($topic['topic_version'] ?? '-'), ENT_QUOTES, 'UTF-8'), true);
-        }
-
-        $categoryUrl = categoryUrl($categorySlug, (string) ($topic['parent_slug'] ?? ''));
-        $html .= self::topicInfoRow('bi-folder2-open', 'Kategori', '<a href="' . htmlspecialchars($categoryUrl, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($category, ENT_QUOTES, 'UTF-8') . '</a>', true);
-        if ($showViews && $views > 0) {
-            $html .= self::topicInfoRow('bi-eye', 'Görüntülenme', number_format($views, 0, ',', '.'), true);
-        }
-
-        return $html . '</div></section>';
-    }
-
-    private static function topicInfoRow(string $icon, string $label, string $value, bool $rawValue = false): string
-    {
-        $valueHtml = $rawValue ? $value : htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
-
-        // Uzun değerler ellipsis ile kısaldığında tam metni tooltip olarak göster.
-        $plainValue = trim(html_entity_decode(strip_tags($valueHtml), ENT_QUOTES, 'UTF-8'));
-        $infoAttrs = $plainValue !== ''
-            ? ' data-info-full="' . htmlspecialchars($plainValue, ENT_QUOTES, 'UTF-8') . '" data-info-value tabindex="0"'
-            : '';
-
-        return '<div class="topic-info-row"><i class="bi ' . htmlspecialchars($icon, ENT_QUOTES, 'UTF-8') . '" aria-hidden="true"></i><span>' .
-            htmlspecialchars($label, ENT_QUOTES, 'UTF-8') .
-            '</span><strong' . $infoAttrs . '>' .
-            $valueHtml .
-            '</strong></div>';
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     */
-    private static function topicReportSection(array $topic, string $baseUri, bool $isLoggedIn): string
-    {
-        $reporterName = trim((string) ($_SESSION['_auth_user_name'] ?? ''));
-        $reporterEmail = trim((string) ($_SESSION['_auth_user_email'] ?? ''));
-        $reporterNameReadonly = $isLoggedIn ? ' readonly aria-readonly="true"' : '';
-        $reporterEmailReadonly = $isLoggedIn ? ' readonly aria-readonly="true"' : '';
-
-        $html = '<div class="topic-report-modal" id="topicReportModal" role="dialog" aria-modal="true" aria-labelledby="report-heading" aria-describedby="report-description" hidden aria-hidden="true"><div class="topic-report-backdrop" data-report-modal-close data-ui-modal-close></div><div class="topic-report-dialog ui-panel ui-modal-shell"><div class="topic-report-header ui-panel__head ui-modal__head"><h2 id="report-heading"><i class="bi bi-flag" aria-hidden="true"></i> İçeriği Raporla</h2><button type="button" class="topic-report-close" data-report-modal-close data-ui-modal-close aria-label="Kapat"><i class="bi bi-x-lg" aria-hidden="true"></i></button></div>';
-        if (true) {
-            $html .= '<form class="topic-report-form ui-modal__body" action="' . htmlspecialchars(rtrim($baseUri, '/') . '/api/reports.php', ENT_QUOTES, 'UTF-8') . '" method="post">';
-            $html .= function_exists('csrf_field') ? csrf_field() : '';
-            $html .= '<input type="hidden" name="action" value="create"><input type="hidden" name="topic_id" value="' . (int) ($topic['id'] ?? 0) . '"><div class="topic-report-summary" id="report-description"><i class="bi bi-eye-slash" aria-hidden="true"></i><span>Raporunuz yalnızca moderasyon ekibi tarafından görülür. Üyelik bilgileriniz varsa alanlara otomatik eklenir.</span></div><div class="topic-report-grid topic-report-grid--identity ui-grid"><label class="topic-report-field"><span>Ad Soyad</span><input type="text" name="reporter_name" value="' . htmlspecialchars($reporterName, ENT_QUOTES, 'UTF-8') . '" placeholder="Ad soyad" maxlength="255" required' . $reporterNameReadonly . '></label><label class="topic-report-field"><span>E-posta</span><input type="email" name="reporter_email" value="' . htmlspecialchars($reporterEmail, ENT_QUOTES, 'UTF-8') . '" placeholder="E-posta" maxlength="255" required' . $reporterEmailReadonly . '></label><label class="topic-report-field topic-report-field--full"><span>Neden</span><select name="reason" required>';
-            $reasons = function_exists('topicReportReasonLabels') ? topicReportReasonLabels() : ['other' => 'Diğer'];
-            foreach ($reasons as $value => $label) {
-                $html .= '<option value="' . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars((string) $label, ENT_QUOTES, 'UTF-8') . '</option>';
-            }
-            $html .= '</select></label><label><span>Detay</span><textarea name="details" rows="3" maxlength="1000" placeholder="Ek bilgi varsa yazın"></textarea></label></div><div class="topic-report-actions ui-modal__foot"><button type="submit" class="topic-report-submit"><i class="bi bi-send" aria-hidden="true"></i> Rapor Gönder</button></div><div class="topic-report-feedback" role="status" aria-live="polite" aria-atomic="true"></div></form>';
-        } else {
-            $html .= '<div class="topic-report-login"><i class="bi bi-shield-exclamation" aria-hidden="true"></i><span>Rapor göndermek için giriş yapmalısınız.</span><a href="' . htmlspecialchars(routePublicStaticUrl('login'), ENT_QUOTES, 'UTF-8') . '">Giriş yap</a></div>';
-        }
-
-        return $html . '</div></div>';
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     * @param array<string, mixed> $settings
-     */
-    private static function topicDownloadSection(array $topic, string $baseUri, array $settings, mixed $pdo): string
-    {
-        if (($settings['topic_detail_show_download_panel'] ?? '1') !== '1') {
-            return '';
-        }
-
-        $links = function_exists('getTopicDownloadLinks')
-            ? getTopicDownloadLinks($pdo instanceof PDO ? $pdo : null, (int) ($topic['id'] ?? 0))
-            : [];
-        if (!is_array($links) || $links === []) {
-            return '';
-        }
-
-        $currentUserId = (int) ($_SESSION['_auth_user_id'] ?? 0);
-        $countdown = function_exists('topicDownloadCountdownSeconds')
-            ? topicDownloadCountdownSeconds($pdo instanceof PDO ? $pdo : null, $settings, $currentUserId, 'download_countdown_seconds', 'inline_countdown', 5)
-            : max(0, (int) ($settings['download_countdown_seconds'] ?? 5));
-        $readyText = trim((string) ($settings['download_ready_text'] ?? 'İndirmek için tıklayınız')) ?: 'İndirmek için tıklayınız';
-        $waitText = trim((string) ($settings['download_wait_text'] ?? 'İndirme linkiniz kontrol ediliyor, lütfen bekleyiniz')) ?: 'İndirme linkiniz kontrol ediliyor, lütfen bekleyiniz';
-        $doneText = trim((string) ($settings['download_done_text'] ?? 'İndirme linkiniz hazır, indirmek için tıklayın')) ?: 'İndirme linkiniz hazır, indirmek için tıklayın';
-        $securityNoticeText = trim((string) ($settings['download_security_notice_text'] ?? self::DOWNLOAD_SECURITY_NOTICE_DEFAULT)) ?: self::DOWNLOAD_SECURITY_NOTICE_DEFAULT;
-        $showCounts = (string) ($settings['download_show_counts'] ?? '1') === '1';
-        $html = '<section class="topic-section topic-downloads topic-download-links ui-section" aria-labelledby="dl-heading"><h2 id="dl-heading">İndirme Bağlantıları</h2><div class="topic-dl-trust" role="note"><i class="bi bi-shield-check" aria-hidden="true"></i><span>' . htmlspecialchars($securityNoticeText, ENT_QUOTES, 'UTF-8') . '</span></div><div class="topic-dl-section ui-section" data-countdown-seconds="' . $countdown . '" data-wait-text="' . htmlspecialchars($waitText, ENT_QUOTES, 'UTF-8') . '" data-done-text="' . htmlspecialchars($doneText, ENT_QUOTES, 'UTF-8') . '"><div class="download-grid topic-dl-grid ui-grid">';
-        foreach ($links as $link) {
-            if (!is_array($link)) {
-                continue;
-            }
-            $url = trim((string) ($link['url'] ?? ''));
-            if ($url === '') {
-                continue;
-            }
-            $id = (int) ($link['id'] ?? 0);
-            $name = trim((string) ($link['name'] ?? '')) ?: 'İndirme Linki';
-            $href = $id > 0
-                ? (function_exists('topicDownloadBuildActionUrl')
-                    ? topicDownloadBuildActionUrl($id, (int) ($topic['id'] ?? 0))
-                    : routePublicStaticUrl('download') . '?id=' . $id)
-                : (function_exists('safeExternalUrl') ? safeExternalUrl($url, '') : $url);
-            if ($href === '') {
-                continue;
-            }
-            $host = parse_url($url, PHP_URL_HOST) ?: $url;
-            $html .= '<a href="' . htmlspecialchars($href, ENT_QUOTES, 'UTF-8') . '" rel="noopener" class="download-card topic-dl-card ui-card"><div class="download-icon topic-dl-icon"><i class="bi bi-cloud-arrow-down" aria-hidden="true"></i></div><div class="download-info topic-dl-info"><strong>' .
-                htmlspecialchars($name, ENT_QUOTES, 'UTF-8') .
-                '</strong><small>' . htmlspecialchars((string) $host, ENT_QUOTES, 'UTF-8') . '</small>';
-            if ($showCounts) {
-                $html .= '<span class="download-count topic-dl-count"><i class="bi bi-download" aria-hidden="true"></i> ' . number_format((int) ($link['download_count'] ?? 0), 0, ',', '.') . ' indirme</span>';
-            }
-            $html .= '</div><span class="download-btn topic-dl-button"><span class="topic-dl-spinner"></span><span class="topic-dl-action">' . htmlspecialchars($readyText, ENT_QUOTES, 'UTF-8') . '</span></span></a>';
-        }
-
-        return $html . '</div></div></section>';
-    }
-
-    /**
-     * @param array<string, mixed> $topic
-     * @param array<string, mixed> $settings
-     */
-    private static function topicCommentsSection(array $topic, string $baseUri, array $settings, bool $isLoggedIn): string
-    {
-        if (($settings['topic_detail_comments_enabled'] ?? '1') !== '1') {
-            return '';
-        }
-
-        $userName = (string) ($_SESSION['_auth_user_name'] ?? '');
-        $avatar = self::currentUserAvatar($baseUri);
-        $avatar = function_exists('resolveAvatarUrl')
-            ? resolveAvatarUrl($avatar, $baseUri, $isLoggedIn)
-            : ($avatar !== '' ? self::absoluteMediaUrl($avatar, $baseUri) : '');
-        $avatarFallback = function_exists('defaultAvatarUrl')
-            ? defaultAvatarUrl($baseUri)
-            : rtrim($baseUri, '/') . '/assets/images/noavatar-neon-helmet.svg';
-        $maxLength = defined('COMMENT_MAX_LENGTH') ? (int) COMMENT_MAX_LENGTH : 2000;
-        $commentMaxDepth = max(0, (int) ($settings['comment_max_depth'] ?? 3));
-        $commentFormInfoText = trim((string) ($settings['comment_form_info_text'] ?? 'Spam, anlamsız veya tekrarlı yorumlar otomatik olarak engellenir. Lütfen konuya katkı sağlayan bir yorum yazın.'));
-        $commentFormInfoHtml = $commentFormInfoText !== ''
-            ? '<span class="ui-comment-form-info" role="note"><i class="bi bi-info-circle" aria-hidden="true"></i><span>' . htmlspecialchars($commentFormInfoText, ENT_QUOTES, 'UTF-8') . '</span></span>'
-            : '';
-        $html = '<section class="topic-section topic-comments ui-section" aria-labelledby="comments-heading" data-topic-id="' . (int) ($topic['id'] ?? 0) . '" data-api="' . htmlspecialchars(rtrim($baseUri, '/') . '/api/comments.php', ENT_QUOTES, 'UTF-8') . '" data-csrf="' . htmlspecialchars(function_exists('csrf_token') ? csrf_token() : '', ENT_QUOTES, 'UTF-8') . '" data-logged-in="' . ($isLoggedIn ? '1' : '0') . '" data-user-name="' . htmlspecialchars($userName, ENT_QUOTES, 'UTF-8') . '" data-user-avatar="' . htmlspecialchars($avatar, ENT_QUOTES, 'UTF-8') . '" data-avatar-fallback="' . htmlspecialchars($avatarFallback, ENT_QUOTES, 'UTF-8') . '" data-report-enabled="' . (($settings['comment_report_enabled'] ?? '1') === '1' ? '1' : '0') . '" data-topic-author="' . htmlspecialchars((string) ($topic['author'] ?? ''), ENT_QUOTES, 'UTF-8') . '" data-poll="' . (int) ($settings['comment_realtime_poll'] ?? 15) . '" data-comment-max-depth="' . $commentMaxDepth . '">';
-        $html .= '<div class="ui-comment-header ui-comment-header--compact ui-panel__head"><h2 id="comments-heading" class="ui-comment-header__title">Yorumlar <span class="ui-comment-count" id="tcCount">(0)</span></h2><div class="ui-comment-sort ui-comment-header__sort"><span class="ui-comment-sort-label">Sırala:</span><select class="ui-comment-sort-select" id="tcSort"><option value="asc">En Eski</option><option value="desc">En Yeni</option><option value="popular">Popüler</option><option value="liked">Beğenilenler</option><option value="disliked">Beğenilmeyenler</option></select></div></div>';
-        if ($isLoggedIn) {
-            $avatarHtml = function_exists('avatarImageHtml')
-                ? avatarImageHtml($userName !== '' ? $userName : 'U', $avatar, ['base_uri' => $baseUri, 'width' => 48, 'height' => 48])
-                : '<img src="' . htmlspecialchars($avatar !== '' ? $avatar : $avatarFallback, ENT_QUOTES, 'UTF-8') . '" alt="' . htmlspecialchars($userName !== '' ? $userName : 'U', ENT_QUOTES, 'UTF-8') . '" title="' . htmlspecialchars($userName !== '' ? $userName : 'U', ENT_QUOTES, 'UTF-8') . '" width="48" height="48" loading="lazy" data-ui-avatar-img data-ui-avatar-fallback="' . htmlspecialchars($avatarFallback, ENT_QUOTES, 'UTF-8') . '">';
-            $form = '<div class="ui-comment-form-wrap" id="tcFormWrap"><div class="ui-comment-form-avatar">' . $avatarHtml . '</div><div class="ui-comment-form-body ui-panel__body"><textarea id="tcInput" class="ui-comment-textarea" placeholder="Düşüncelerini paylaş..." maxlength="' . $maxLength . '" rows="1"></textarea><div class="ui-comment-form-footer">' . $commentFormInfoHtml . '<div class="ui-comment-form-actions is-hidden" id="tcActions"><span class="ui-comment-char-count"><span id="tcCharCount">0</span>/' . $maxLength . '</span><div class="ui-comment-form-btns"><button type="button" class="ui-comment-btn-cancel" id="tcCancel">İptal</button><button type="button" class="ui-comment-btn-submit" id="tcSubmit" disabled>Gönder</button></div></div></div></div></div>';
-        } else {
-            $form = '<div class="ui-comment-login-prompt">Yorum yapmak için <a href="' . htmlspecialchars(routePublicStaticUrl('login'), ENT_QUOTES, 'UTF-8') . '">giriş yapın</a>.</div>';
-        }
-        $html .= $form . '<div class="ui-comment-list" id="tcList"><div class="ui-comment-loading" id="tcLoading"><div class="ui-comment-skeleton"><div class="ui-comment-skeleton-avatar"></div><div class="ui-comment-skeleton-body"><div class="ui-comment-skeleton-line ui-comment-skeleton-line--short"></div><div class="ui-comment-skeleton-line ui-comment-skeleton-line--full"></div><div class="ui-comment-skeleton-line ui-comment-skeleton-line--medium"></div></div></div></div></div><div class="ui-comment-load-more-wrap is-hidden" id="tcLoadMoreWrap"><button type="button" class="ui-comment-load-more-btn" id="tcLoadMore">Daha fazla yorum yükle</button></div><div class="ui-comment-pagination-info is-hidden" id="tcPaginationInfo"></div></section>';
-
-        return $html;
     }
 
     private static function currentUserAvatar(string $baseUri): string
@@ -2427,6 +2144,10 @@ final class PublicThemeRenderer
             $head[] = '<meta name="csrf-token" content="' . htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') . '">';
         }
         $head[] = '<meta name="app-base-uri" content="' . htmlspecialchars($baseUri, ENT_QUOTES, 'UTF-8') . '">';
+        if ((int) ($context['realtime_user_id'] ?? 0) > 0) {
+            $head[] = '<meta name="app-realtime-user-id" content="' . (int) $context['realtime_user_id'] . '">';
+            $head[] = '<meta name="app-realtime-endpoint" content="' . htmlspecialchars((string) ($context['realtime_endpoint'] ?? ''), ENT_QUOTES, 'UTF-8') . '">';
+        }
         $head[] = '<meta name="color-scheme" content="light dark">';
 
         $lcpImageHref = self::discoverListingLcpImageHref($pageVars, $baseUri, (string) ($context['page_key'] ?? ''));
@@ -2678,96 +2399,6 @@ final class PublicThemeRenderer
             'is_sidebar_root_link' => $isSidebarRootLink,
             'children' => $childItems,
         ];
-    }
-
-    private static function renderHeaderCategoryMenu(array $nodes, string $activeSlug, string $baseUri, mixed $pdo): string
-    {
-        $html = '<li><a class="dropdown-item cat-menu__all-link" href="' .
-            htmlspecialchars(function_exists('categoryListUrl') ? categoryListUrl() : (rtrim($baseUri, '/') . '/kategoriler'), ENT_QUOTES, 'UTF-8') .
-            '"><i class="bi bi-grid-3x3-gap" aria-hidden="true"></i><span>Tüm Kategoriler</span></a></li><li class="cat-dropdown-tree"><ul class="nav nav-link-secondary flex-column fw-bold gap-1 cat-menu cat-menu--nested cat-menu--topbar" data-cat-menu>';
-        $html .= self::renderCategoryNodes($nodes, $activeSlug, 'topbar', $baseUri, $pdo);
-        return $html . '</ul></li>';
-    }
-
-    /**
-     * @param array<int, mixed> $nodes
-     */
-    private static function renderCategoryMenu(array $nodes, string $activeSlug, string $variant, string $baseUri, mixed $pdo): string
-    {
-        $html = '<ul class="nav nav-link-secondary flex-column fw-bold gap-2 cat-menu cat-menu--nested cat-menu--' . htmlspecialchars($variant, ENT_QUOTES, 'UTF-8') . '" data-cat-menu>';
-        $html .= self::renderCategoryNodes($nodes, $activeSlug, $variant, $baseUri, $pdo);
-        return $html . '</ul>';
-    }
-
-    /**
-     * @param array<int, mixed> $nodes
-     */
-    private static function renderCategoryNodes(array $nodes, string $activeSlug, string $variant, string $baseUri, mixed $pdo): string
-    {
-        $state = ['index' => 0];
-        $html = '';
-        foreach (array_slice($nodes, 0, 12) as $node) {
-            if (is_array($node)) {
-                $html .= self::renderCategoryNode($node, 0, $variant, $activeSlug, $baseUri, $pdo, $state);
-            }
-        }
-
-        return $html;
-    }
-
-    /**
-     * @param array<string, mixed> $node
-     * @param array<string, int> $state
-     */
-    private static function renderCategoryNode(array $node, int $depth, string $variant, string $activeSlug, string $baseUri, mixed $pdo, array &$state): string
-    {
-        $name = htmlspecialchars((string) ($node['name'] ?? 'Kategori'), ENT_QUOTES, 'UTF-8');
-        $slug = (string) ($node['slug'] ?? '');
-        $children = array_values(array_filter($node['children'] ?? [], 'is_array'));
-        $count = self::categoryTotal($node);
-        $isActive = $activeSlug !== '' && $slug === $activeSlug;
-        $containsActive = self::categoryContainsSlug($node, $activeSlug);
-        $url = categoryUrlForRow($pdo instanceof PDO ? $pdo : null, $node);
-        $itemId = 'cat-' . $variant . '-' . (++$state['index']);
-        $panelId = $itemId . '-children';
-        $depthClass = $depth > 0 ? ' cat-menu__item--child' : ' cat-menu__item--parent';
-        $hasChildrenClass = $children !== [] ? ' cat-menu__item--has-children' : '';
-        $activeClass = $isActive ? ' is-active' : '';
-        $activePathClass = !$isActive && $containsActive ? ' has-active-child' : '';
-        $linkClass = $depth > 0 ? 'cat-menu__link--child' : 'cat-menu__link--parent';
-        $icon = $depth > 0 ? 'bi-arrow-return-right' : 'bi-folder2';
-        $expanded = $variant === 'sidebar' && $children !== [] && $containsActive ? 'true' : 'false';
-        $hidden = $expanded === 'true' ? '' : ' hidden';
-        $current = $isActive ? ' aria-current="page"' : '';
-        $countHtml = '<small class="cat-menu__count">' . number_format($count, 0, ',', '.') . '</small>';
-        $nameHtml = '<span class="cat-menu__name"><i class="bi ' . $icon . '" aria-hidden="true"></i><span class="cat-menu__label">' . $name . '</span></span>';
-        $isSidebarRootToggle = $variant === 'sidebar' && $depth === 0 && $children !== [];
-        $isSidebarRootLink = $variant === 'sidebar' && $depth === 0 && $children === [];
-
-        $html = '<li class="nav-item cat-menu__item' . $depthClass . $hasChildrenClass . ' cat-menu__item--' . htmlspecialchars($variant, ENT_QUOTES, 'UTF-8') . $activeClass . $activePathClass . '" data-cat-item>';
-        if ($isSidebarRootToggle) {
-            $html .= '<button class="cat-menu__row cat-menu__trigger" type="button" data-cat-toggle aria-expanded="' . $expanded . '" aria-controls="' . $panelId . '" aria-label="' . $name . ' alt kategorileri">' . $nameHtml . $countHtml . '<i class="bi bi-arrow-right cat-menu__arrow" aria-hidden="true"></i></button>';
-        } elseif ($isSidebarRootLink) {
-            $html .= '<a class="nav-link cat-menu__row cat-menu__link cat-menu__link--parent cat-menu__root-link" href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '"' . $current . '>' . $nameHtml . $countHtml . '<span class="cat-menu__arrow-spacer" aria-hidden="true"></span></a>';
-        } else {
-            $html .= '<div class="cat-menu__row"><a class="nav-link cat-menu__link ' . $linkClass . '" href="' . htmlspecialchars($url, ENT_QUOTES, 'UTF-8') . '"' . $current . '>' . $nameHtml . $countHtml . '</a>';
-            if ($children !== []) {
-                $html .= '<button class="cat-menu__toggle" type="button" data-cat-toggle aria-expanded="' . $expanded . '" aria-controls="' . $panelId . '" aria-label="' . $name . ' alt kategorileri"><i class="bi bi-chevron-down" aria-hidden="true"></i></button>';
-            }
-            $html .= '</div>';
-        }
-
-        if ($children !== []) {
-            $html .= '<ul id="' . $panelId . '" class="nav nav-link-secondary flex-column cat-menu__children" data-cat-panel' . $hidden . '>';
-            foreach ($children as $child) {
-                if (is_array($child)) {
-                    $html .= self::renderCategoryNode($child, $depth + 1, $variant, $activeSlug, $baseUri, $pdo, $state);
-                }
-            }
-            $html .= '</ul>';
-        }
-
-        return $html . '</li>';
     }
 
     /**
@@ -3037,15 +2668,15 @@ final class PublicThemeRenderer
     /**
      * @return array{head: string, scripts: string}
      */
-    private static function extractAssetFragments(string &$content, bool $dropRootAssets, bool $dropInlineScripts = false): array
+    private static function extractAssetFragments(string &$content, bool $dropRootAssets, bool $dropInlineScripts = false, string $eventAssetPath = ''): array
     {
         $head = [];
         $scripts = [];
 
-        $content = (string) preg_replace_callback('~<link\b[^>]*rel=["\']stylesheet["\'][^>]*>\s*~i', static function (array $matches) use (&$head, $dropRootAssets): string {
+        $content = (string) preg_replace_callback('~<link\b[^>]*rel=["\']stylesheet["\'][^>]*>\s*~i', static function (array $matches) use (&$head, $dropRootAssets, $eventAssetPath): string {
             $tag = (string) $matches[0];
             $isThemeAsset = str_contains($tag, '/themes/');
-            $isModuleAsset = str_contains($tag, '/events/assets/');
+            $isModuleAsset = $eventAssetPath !== '' && str_contains($tag, $eventAssetPath);
             if ($dropRootAssets && str_contains($tag, '/assets/') && !$isThemeAsset && !$isModuleAsset) {
                 return '';
             }
@@ -3053,10 +2684,10 @@ final class PublicThemeRenderer
             return '';
         }, $content);
 
-        $content = (string) preg_replace_callback('~<script\b(?=[^>]*\bsrc=)[^>]*>\s*</script>\s*~i', static function (array $matches) use (&$scripts, $dropRootAssets): string {
+        $content = (string) preg_replace_callback('~<script\b(?=[^>]*\bsrc=)[^>]*>\s*</script>\s*~i', static function (array $matches) use (&$scripts, $dropRootAssets, $eventAssetPath): string {
             $tag = (string) $matches[0];
             $isThemeAsset = str_contains($tag, '/themes/');
-            $isModuleAsset = str_contains($tag, '/events/assets/');
+            $isModuleAsset = $eventAssetPath !== '' && str_contains($tag, $eventAssetPath);
             if ($dropRootAssets && str_contains($tag, '/assets/') && !$isThemeAsset && !$isModuleAsset) {
                 return '';
             }
@@ -3300,6 +2931,7 @@ final class PublicThemeRenderer
                 'id' => (string) ($category['id'] ?? ''),
                 'label' => (string) ($category['label'] ?? ''),
                 'selected' => (string) ($category['selected'] ?? '') !== '',
+                'disabled' => !empty($category['disabled']),
             ];
         }
 
@@ -3361,6 +2993,10 @@ final class PublicThemeRenderer
             'mode' => $isEdit ? 'edit' : 'create',
             'is_edit' => $isEdit,
             'is_create' => !$isEdit,
+            'unavailable_message' => $isEdit ? '' : (string) ($pageVars['upload_unavailable_message'] ?? ''),
+            'requires_review' => self::truthyValue($pageVars['upload_requires_review'] ?? true),
+            'review_title' => (string) ($pageVars['upload_review_title'] ?? 'Kontrol ve Onay'),
+            'submit_label' => (string) ($pageVars['upload_submit_label'] ?? ($isEdit ? 'Değişiklikleri Onaya Gönder' : 'Modu Onaya Gönder')),
             'form_action' => (string) ($pageVars['upload_form_action'] ?? ($isEdit ? routePublicStaticUrl('edit_topic') : routePublicStaticUrl('upload_topic'))),
             'cancel_url' => $isEdit ? routePrivateProfileUrl(['tab' => 'topics']) : ($baseUri . '/index.php'),
             'profile_topics_url' => routePrivateProfileUrl(['tab' => 'topics']),

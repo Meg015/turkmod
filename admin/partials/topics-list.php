@@ -78,6 +78,19 @@ $topicSummaryItems = [
         <a href="<?= htmlspecialchars($topicHref(['status' => '', 'view' => 'deleted', 'page' => '']), ENT_QUOTES, 'UTF-8') ?>" class="<?= $viewFilter === 'deleted' ? 'is-active is-danger' : '' ?>">Çöp kutusu <span><?= number_format((int) $stats['deleted'], 0, ',', '.') ?></span></a>
     </nav>
 
+    <?php if ($viewFilter === 'deleted' && $stats['deleted'] > 0 && adminCurrentUserCan('topics.delete')): ?>
+        <details class="topics-trash-purge">
+            <summary class="ui-admin-btn ui-admin-btn-danger"><i class="bi bi-trash3" aria-hidden="true"></i> Tamamını kalıcı sil</summary>
+            <form method="post" action="topics.php?view=deleted" class="topics-trash-purge-form">
+                <?= csrf_field() ?>
+                <input type="hidden" name="bulk_action" value="purge_trash">
+                <p>Çöp kutusundaki <?= number_format((int) $stats['deleted'], 0, ',', '.') ?> konunun tümü kalıcı olarak silinir. Arama ve sayfa filtreleri uygulanmaz.</p>
+                <label><input type="checkbox" name="purge_confirmed" value="1" required> Kalıcı silmeyi onaylıyorum</label>
+                <button type="submit" class="ui-admin-btn ui-admin-btn-danger">Çöp kutusunu boşalt</button>
+            </form>
+        </details>
+    <?php endif; ?>
+
     <div class="topics-selection-bar" data-topic-bulk-bar hidden>
         <strong id="topicsBulkTitle" aria-live="polite">Konu seçilmedi</strong>
         <div class="topics-selection-actions">

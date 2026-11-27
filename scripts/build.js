@@ -213,15 +213,16 @@ async function buildJavaScript() {
         target: ['es2020'],
     });
 
-    await build({
-        entryPoints: [fromRoot('includes', 'src', 'Modules', 'Events', 'assets', 'js', 'admin-ui.js')],
-        outfile: fromRoot('includes', 'src', 'Modules', 'Events', 'assets', 'js', 'admin-ui.min.js'),
+    const eventsScripts = fromRoot('includes', 'src', 'Modules', 'Events', 'assets', 'js');
+    await Promise.all(['admin-ui', 'events'].map(name => build({
+        entryPoints: [path.join(eventsScripts, name + '.js')],
+        outfile: path.join(eventsScripts, name + '.min.js'),
         bundle: false,
         minify: true,
         legalComments: 'none',
         sourcemap: false,
         target: ['es2020'],
-    });
+    })));
 }
 
 async function buildCssAssets() {
@@ -252,6 +253,14 @@ async function buildCssAssets() {
         minify: true,
         legalComments: 'none',
     });
+
+    await build({
+        entryPoints: [fromRoot('includes', 'src', 'Modules', 'Events', 'assets', 'css', 'admin-module.css')],
+        outfile: fromRoot('includes', 'src', 'Modules', 'Events', 'assets', 'css', 'admin-module.min.css'),
+        bundle: true,
+        minify: true,
+        legalComments: 'none',
+    });
 }
 
 async function runBuild() {
@@ -264,7 +273,7 @@ await runBuild();
 
 if (watchMode) {
     let timer;
-    const watched = [fromRoot('assets'), fromRoot('themes', 'turkmod')];
+    const watched = [fromRoot('assets'), fromRoot('themes', 'turkmod'), fromRoot('includes', 'src', 'Modules', 'Events', 'assets')];
     for (const directory of watched) {
         watch(directory, { recursive: true }, (_event, filename) => {
             if (!filename || /(?:\.min\.(?:css|js)|assets[\\/]dist)/i.test(filename)) return;

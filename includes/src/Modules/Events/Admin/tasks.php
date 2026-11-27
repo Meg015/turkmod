@@ -95,7 +95,7 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 $tasks = [];
 $editTask = null;
 $groups = [];
@@ -177,22 +177,26 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
             <div class="ui-events-rule-detail-titlebar">
                 <div>
                     <h3><?= e($displayTitle) ?></h3>
-                    <code><?= e($displaySlug) ?></code>
+                    <?php if ($taskId > 0): ?><code><?= e($displaySlug) ?></code><?php endif; ?>
                 </div>
                 <div class="ui-events-rule-title-actions">
+                    <?php if ($taskId > 0): ?>
                     <div class="ui-events-rule-badges">
                         <span class="ui-events-badge <?= $statusActive ? 'ui-events-badge-success' : 'ui-events-badge-muted' ?>"><?= $statusActive ? 'Aktif' : 'Pasif' ?></span>
-                        <span class="ui-events-badge ui-events-badge-muted"><?= $claimCount ?> claim</span>
+                        <span class="ui-events-badge ui-events-badge-muted"><?= $claimCount ?> ödül alındı</span>
                     </div>
+                    <?php endif; ?>
                     <button class="ui-events-rule-modal-close ui-admin-detail-close" type="button" data-ui-events-task-close aria-label="Ayarları kapat"><i class="bi bi-x-lg"></i></button>
                 </div>
             </div>
 
+            <?php if ($taskId > 0): ?>
             <div class="ui-events-rule-detail-summary">
                 <div class="ui-events-rule-summary-card is-primary ui-card"><span>Ödül</span><strong><?= e($rewardLabel) ?></strong></div>
                 <div class="ui-events-rule-summary-card ui-card"><span>Hedef</span><strong><?= $targetCount ?> · <?= e($activityLabel) ?></strong></div>
                 <div class="ui-events-rule-summary-card ui-card"><span>Tip</span><strong><?= e($taskTypeLabel) ?></strong></div>
             </div>
+            <?php endif; ?>
         </div>
 
         <div class="ui-events-rule-detail-body ui-admin-detail-modal-body ui-panel__body">
@@ -293,17 +297,14 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
             </div>
         </div>
         <div class="ui-events-settings-savebar ui-events-form-toolbar ui-events-rule-savebar ui-events-admin-savebar">
-            <span>Değişiklik bu görev için uygulanır.</span>
+            <span data-ui-events-savebar-message role="status"></span>
             <button class="ui-admin-btn ui-admin-btn-primary ui-events-rule-save" type="submit"><i class="bi bi-save"></i> Görevi Kaydet</button>
         </div>
     </form>
     <?php
 };
 ?>
-<div data-ui-events-wheel-ajax-root>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="tasks">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice(eventsTablesReady($pdo ?? null)); ?>
     <?php if (!$ready): ?><?= adminRenderEmptyState(['size' => 'compact', 'icon' => 'bi-database-gear', 'tone' => 'warning', 'title' => 'Görev tabloları hazır değil', 'description' => 'Veritabanı senkronizasyonunu tamamladıktan sonra görevleri yönetebilirsiniz.']) ?><?php endif; ?>
     <?php
     eventsAdminPageHero(
@@ -312,6 +313,8 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
         'bi-check2-square'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice(eventsTablesReady($pdo ?? null)); ?>
 
     <div class="admin-card ui-events-admin-panel ui-events-rules-master-shell ui-events-admin-master-card ui-events-tasks-master-shell ui-section ui-panel ui-card">
         <div class="card-body ui-events-rules-master-body ui-events-admin-master-body ui-events-tasks-master-body ui-panel__body">
@@ -319,11 +322,11 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
 
             <div class="ui-events-master-actionbar ui-events-admin-actionbar ui-events-wheel-section-tabs ui-cluster" data-ui-events-wheel-toolbar data-ui-events-admin-component="actionbar">
                 <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" aria-label="Görev yönetimi menüsü">
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-tasks.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" role="tab" aria-selected="true" aria-controls="ui-events-admin-tab-task-management" data-ui-events-tab="management" data-ui-events-wheel-ajax-link>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-tasks.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" aria-current="page">
                         <i class="bi bi-check2-square"></i> Görev Yönetimi
                     </a>
                     <button class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" type="button" data-ui-events-task-new="new"><i class="bi bi-plus-lg"></i> Yeni Görev</button>
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-tasks.php?tab=rules') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" role="tab" aria-selected="false" aria-controls="ui-events-admin-tab-task-rules" data-ui-events-tab="rules" data-ui-events-wheel-ajax-link><i class="bi bi-stars"></i> Puan Kuralları</a>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-tasks.php?tab=rules') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab"><i class="bi bi-stars"></i> Puan Kuralları</a>
                 </div>
             </div>
 
@@ -376,7 +379,7 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
                     <?php endif; ?>
                 </div>
 
-                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-task-detail-panel ui-admin-modal-shell ui-modal-shell ui-panel" data-ui-events-task-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Gorev ayarlari" hidden>
+                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-task-detail-panel ui-admin-modal-overlay" data-ui-events-task-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Görev ayarları" hidden>
                     <?php $renderTaskForm($newTask, 'new', $initialTaskKey === 'new', $groups, (string)($baseUri ?? '')); ?>
                     <?php foreach ($tasks as $task): ?>
                         <?php $taskId = (int)$task['id']; ?>
@@ -387,6 +390,4 @@ $renderTaskForm = static function (array $task, string $panelKey, bool $isActive
             </div>
         </div>
     </div>
-</div>
-
 </div>

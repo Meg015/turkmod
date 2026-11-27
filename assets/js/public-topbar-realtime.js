@@ -4,21 +4,23 @@
     var reconnectDelay = 5000;
     var reconnectDelayMax = 30000;
 
-    function refresh(kind) {
-        if (document.hidden) {
+    function refresh(kind, preferencesChanged) {
+        if (document.hidden && !preferencesChanged) {
             return;
         }
 
         var topbar = window.publicTopbar || {};
         var method = kind === "messages" ? topbar.refreshMessages : topbar.refreshNotifications;
         if (typeof method === "function") {
-            method();
+            method({ preferencesChanged: preferencesChanged === true });
+        } else if (kind === "messages" && window.publicTopbarRealtime) {
+            window.publicTopbarRealtime.refreshMessageInbox({ preferencesChanged: preferencesChanged === true });
         }
     }
 
-    function refreshAll() {
-        refresh("messages");
-        refresh("notifications");
+    function refreshAll(preferencesChanged) {
+        refresh("messages", preferencesChanged);
+        refresh("notifications", preferencesChanged);
     }
 
     function normalizeMessageBadgeCount(value) {
@@ -68,8 +70,9 @@
 
     function init() {
         var menu = document.querySelector("[data-public-topbar-user-id]");
-        var userId = menu ? Number(menu.getAttribute("data-public-topbar-user-id") || 0) : 0;
-        var endpoint = menu ? menu.getAttribute("data-public-realtime-url") || "" : "";
+        var userId = Number(menu?.getAttribute("data-public-topbar-user-id") || document.querySelector('meta[name="app-realtime-user-id"]')?.content || 0);
+        var endpoint = menu?.getAttribute("data-public-realtime-url") || document.querySelector('meta[name="app-realtime-endpoint"]')?.content || "";
+        var messagesOnly = document.querySelector('meta[name="app-realtime-messages-only"]')?.content === "1";
         var baseUriMeta = document.querySelector('meta[name="app-base-uri"]');
         var baseUri = baseUriMeta ? String(baseUriMeta.getAttribute("content") || "").replace(/\/$/, "") : "";
         var presenceEndpoint = baseUri + "/api/user-presence.php";
@@ -85,7 +88,7 @@
         var subscribers = [];
         var messagePreferences = {
             enabled: true,
-            sound_enabled: false,
+            sound_enabled: true,
             desktop_enabled: false
         };
         var seenMessageIds = new Set();
@@ -110,6 +113,9 @@
         var messageChannel = null;
         var heartbeatTimer = null;
         var audioContext = null;
+        var messageInboxCursor = null;
+        var messageInboxRequest = null;
+        var messagePreferencesRefreshQueued = false;
         var presenceWatchers = new Map();
         var localPresenceIds = new Set();
         var presenceStates = new Map();
@@ -238,7 +244,7 @@
         function setMessagePreferences(preferences) {
             preferences = preferences || {};
             messagePreferences.enabled = boolPreference(preferences.enabled, true);
-            messagePreferences.sound_enabled = messagePreferences.enabled && boolPreference(preferences.sound_enabled, false);
+            messagePreferences.sound_enabled = messagePreferences.enabled && boolPreference(preferences.sound_enabled, true);
             messagePreferences.desktop_enabled = messagePreferences.enabled && boolPreference(preferences.desktop_enabled, false);
 
             if (!messagePreferences.enabled) {
@@ -635,9 +641,9 @@
 
         function notificationText(group) {
             if (group.count > 1) {
-                return group.sender_name + " tarafından " + group.count + " yeni mesaj gönderildi.";
+                return group.sender_name + " tarafından " + group.count + " yeni özel mesaj gönderildi.";
             }
-            return group.sender_name + " tarafından bir mesaj gönderildi.";
+            return group.sender_name + " tarafından bir özel mesaj gönderildi.";
         }
 
         function normalizeNotificationToastType(value) {
@@ -760,6 +766,9 @@
         }
 
         function unlockMessageSound() {
+            if (userId <= 0 || !messagePreferences.sound_enabled || document.querySelector("[data-messages-root]")) {
+                return;
+            }
             var context = ensureAudioContext();
             if (context && context.state === "suspended" && typeof context.resume === "function") {
                 Promise.resolve(context.resume()).catch(function () {});
@@ -770,7 +779,7 @@
             if (!messagePreferences.sound_enabled || !pageIsVisible()) {
                 return;
             }
-            var context = ensureAudioContext();
+            var context = audioContext;
             if (!context || context.state !== "running") {
                 return;
             }
@@ -960,7 +969,7 @@
             var threadUrl = safeThreadUrl(payload.thread_url);
             var messageCount = Math.max(1, Number(payload.message_count || 1));
 
-            if (!messagePreferences.enabled || messageId <= 0 || threadId <= 0 || senderUserId <= 0 || senderUserId === userId) {
+            if (userId <= 0 || !messagePreferences.enabled || messageId <= 0 || threadId <= 0 || senderUserId <= 0 || senderUserId === userId) {
                 return false;
             }
             if (!senderName || !threadUrl) {
@@ -970,16 +979,12 @@
                 return false;
             }
             if (document.querySelector('[data-messages-root]')) {
-                rememberMessage(messageId);
+                if (pageIsVisible() && ownsNotificationSurface()) {
+                    rememberMessage(messageId);
+                }
                 return false;
             }
-            if (recentDirectMessageToast(threadId)) {
-                rememberMessage(messageId);
-                return false;
-            }
-
-            if (!pageIsVisible()) {
-                rememberMessage(messageId);
+            if (!pageIsVisible() || !ownsNotificationSurface() || typeof window.showToast !== "function") {
                 return false;
             }
 
@@ -988,19 +993,53 @@
                 sender_name: senderName.slice(0, 120)
             });
 
-            if (typeof window.showToast === "function") {
-                window.showToast({
-                    message: toastMessage,
-                    type: "info",
-                    clickUrl: threadUrl,
-                    clickLabel: senderName + " ile konuşmayı aç"
-                });
-            }
+            window.showToast({
+                message: toastMessage,
+                type: "info",
+                position: "bottom-right",
+                clickUrl: threadUrl,
+                clickLabel: senderName + " ile konuşmayı aç"
+            });
 
             rememberDirectMessageToast(threadId);
             rememberMessage(messageId);
             playMessageSound();
             return true;
+        }
+
+        function refreshMessageInbox(options) {
+            var preferencesChanged = options?.preferencesChanged === true;
+            var apiFetch = getPublicFetchJson();
+            if (userId <= 0 || (!preferencesChanged && !pageIsVisible()) || typeof apiFetch !== "function") {
+                return;
+            }
+            if (messageInboxRequest) {
+                messagePreferencesRefreshQueued ||= preferencesChanged;
+                return;
+            }
+            messageInboxRequest = apiFetch(baseUri + "/api/messages.php?action=dropdown", {
+                cache: "no-store",
+                notifyError: false
+            }).then(function (data) {
+                if (messagePreferencesRefreshQueued || !data || !Array.isArray(data.latest)) return;
+                setMessagePreferences(data.notification_preferences);
+                var previousCursor = messageInboxCursor;
+                messageInboxCursor = Math.max(0, previousCursor || 0, ...data.latest.map(function (thread) {
+                    return Number(thread.last_message_id || 0);
+                }));
+                if (previousCursor === null) return;
+                data.latest.forEach(function (thread) {
+                    if (Number(thread.last_message_id || 0) > previousCursor && Number(thread.unread_count || 0) > 0) {
+                        notifyMessage(thread);
+                    }
+                });
+            }).catch(function () {}).finally(function () {
+                messageInboxRequest = null;
+                if (messagePreferencesRefreshQueued) {
+                    messagePreferencesRefreshQueued = false;
+                    refreshMessageInbox({ preferencesChanged: true });
+                }
+            });
         }
 
         function handleCrossTabMessage(data) {
@@ -1026,6 +1065,10 @@
             }
             if (data.type === "presence_payload" && data.payload) {
                 applyPresencePayload(data.payload);
+                return;
+            }
+            if (data.type === "notification_preferences_changed") {
+                refreshAll(true);
                 return;
             }
             if (data.type === "notification_seen" && Array.isArray(data.notification_ids)) {
@@ -1071,6 +1114,9 @@
             persistTabState(true);
             heartbeatTimer = window.setInterval(function () {
                 persistTabState(false);
+                if (userId > 0 && !connected && pageIsVisible() && ownsNetworkSurface()) {
+                    refresh("messages");
+                }
             }, 10000);
             scheduleOwnershipReconcile();
         }
@@ -1449,8 +1495,8 @@
             }
         }
 
-        document.addEventListener("pointerdown", unlockMessageSound, { once: true, capture: true });
-        document.addEventListener("keydown", unlockMessageSound, { once: true, capture: true });
+        document.addEventListener("pointerdown", unlockMessageSound, true);
+        document.addEventListener("keydown", unlockMessageSound, true);
         initCrossTabCoordination();
 
         function websocketUrl() {
@@ -1504,6 +1550,8 @@
                 console.error("Presence subscription failed.", payload.error || payload.code || "unknown");
             } else if (payload.type === "message_badge_sync") {
                 window.publicTopbar.setMessageBadgeCount(payload.message_count || 0);
+            } else if ((payload.type === "thread_cleared" || payload.type === "threads_cleared") && Number(payload.user_id) === userId) {
+                if (!document.querySelector("[data-messages-root]")) refreshAll();
             } else if (payload.type === "new_message") {
                 var topbar = window.publicTopbar || {};
                 var messageId = Number(payload.message_id || 0);
@@ -1525,23 +1573,33 @@
                 refresh("messages");
             } else if (payload.type === "notification") {
                 var topbar = window.publicTopbar || {};
-                var notificationId = Number(payload.notification_id || 0);
-                var shouldToastNotification = recordNotificationId(notificationId);
                 var messageThreadId = threadIdFromUrl(payload.link);
+                if (messagesOnly) {
+                    if (messageThreadId > 0) refresh("messages");
+                    return;
+                }
                 if (messageThreadId > 0 && !document.hidden && messageThreadId === activeMessageThreadId()) {
                     refresh('notifications');
                     emit(payload);
                     return;
                 }
-                if (typeof topbar.incrementNotificationBadge === "function") {
-                    topbar.incrementNotificationBadge();
-                }
-                if (shouldToastNotification && !(messageThreadId > 0 && document.querySelector('[data-messages-root]'))) {
-                    if (document.hidden) {
-                        showRealtimeDesktopNotification(payload);
-                    } else {
-                        showNotificationToast(payload);
+                if (topbar.isNotificationMenuEnabled?.()) {
+                    if (typeof topbar.incrementNotificationBadge === "function") {
+                        topbar.incrementNotificationBadge();
                     }
+                    var canPresent = document.hidden
+                        ? window.Notification?.permission === "granted"
+                        : typeof window.showToast === "function";
+                    if (messageThreadId <= 0 && canPresent && ownsNotificationSurface() && recordNotificationId(payload.notification_id)) {
+                        if (document.hidden) {
+                            showRealtimeDesktopNotification(payload);
+                        } else {
+                            showNotificationToast(payload);
+                        }
+                    }
+                }
+                if (messageThreadId > 0) {
+                    refresh("messages");
                 }
                 refresh("notifications");
             }
@@ -1725,8 +1783,13 @@
 
         window.publicTopbarRealtime = {
             notifyMessage: notifyMessage,
+            notifyPreferencesChanged: function () {
+                broadcastChannelMessage({ type: "notification_preferences_changed" });
+            },
+            refreshMessageInbox: refreshMessageInbox,
             setMessagePreferences: setMessagePreferences,
             flushMessageNotifications: flushDeferredMessageGroups,
+            ownsNotificationSurface: ownsNotificationSurface,
             recordNotificationId: recordNotificationId,
             broadcastMessageBadgeCount: broadcastMessageBadgeCount,
             watchPresence: watchPresence,
@@ -1754,6 +1817,9 @@
             }
             initPresenceDomObserver();
             reconcileNetworkOwnership();
+            if (userId > 0 && typeof window.publicTopbar?.refreshMessages !== "function") {
+                refreshMessageInbox();
+            }
         });
     }
 

@@ -10,14 +10,14 @@ $userId = eventsApiRequireAuth();
 eventsApiEnsureReady($pdo, 'raffle');
 
 $pagination = eventsNormalizePagination($_GET);
-$periodSql = "WHERE r.is_active = 1";
+$periodSql = "WHERE r.is_active = 1 AND r.status IN ('active', 'closed', 'drawn')";
 $count = (int)$pdo->query("SELECT COUNT(*) FROM events_raffles r {$periodSql}")->fetchColumn();
 $stmt = $pdo->prepare("SELECT r.*,
         (SELECT COUNT(*) FROM events_raffle_entries e WHERE e.raffle_id = r.id) AS entry_count,
         (SELECT COUNT(*) FROM events_raffle_entries e WHERE e.raffle_id = r.id AND e.user_id = :user_id) AS user_entries
     FROM events_raffles r
     {$periodSql}
-    ORDER BY FIELD(r.status, 'active','closed','drawn','draft','cancelled'), r.end_date ASC
+    ORDER BY FIELD(r.status, 'active', 'closed', 'drawn'), r.end_date ASC, r.id ASC
     LIMIT :limit OFFSET :offset");
 $stmt->bindValue('user_id', $userId, PDO::PARAM_INT);
 $stmt->bindValue('limit', $pagination['per_page'], PDO::PARAM_INT);

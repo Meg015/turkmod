@@ -213,6 +213,32 @@ try {
                     'unread_count' => $service->unreadCount($pdo, $userId),
                 ]);
 
+            case 'delete_threads':
+                if (!$schemaReady) {
+                    sendValidationError($schemaUnavailableMessage);
+                }
+                $selected = $_POST['thread_ids'] ?? null;
+                if (!is_array($selected) || $selected === [] || count($selected) > 100) {
+                    sendValidationError('Silmek için 1 ile 100 arasında sohbet seçin.');
+                }
+                $threadIds = [];
+                foreach ($selected as $value) {
+                    $id = is_string($value) ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+                    if ($id === false) {
+                        sendValidationError('Geçersiz sohbet seçimi.');
+                    }
+                    $threadIds[] = $id;
+                }
+                $result = $service->clearThreadsForUser($pdo, $threadIds, $userId);
+                if (!$result['success']) {
+                    sendValidationError($result['message']);
+                }
+                sendSuccess($result['message'], [
+                    'ok' => true,
+                    'thread_ids' => array_keys($result['boundaries']),
+                    'unread_count' => $service->unreadCount($pdo, $userId),
+                ]);
+
             case 'delete':
                 if (!$schemaReady) {
                     sendValidationError($schemaUnavailableMessage);

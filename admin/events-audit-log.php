@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-$pageTitle = 'Etkinlik Audit Log';
+$pageTitle = 'Etkinlik İşlem Kayıtları';
 require_once __DIR__ . '/init.php';
 
 adminRequirePermission('events.view', 'Etkinlikleri görüntülemek için gerekli izin hesabınıza tanımlanmamış.');

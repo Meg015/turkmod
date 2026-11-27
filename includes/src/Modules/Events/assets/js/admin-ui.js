@@ -260,182 +260,6 @@
         });
     }
 
-    function runEventsWheelAjaxScripts(root) {
-        if (!root) return;
-        root.querySelectorAll('script').forEach(script => {
-            const nextScript = document.createElement('script');
-            Array.from(script.attributes).forEach(attribute => {
-                nextScript.setAttribute(attribute.name, attribute.value);
-            });
-            nextScript.textContent = script.textContent;
-            document.body.appendChild(nextScript);
-            document.body.removeChild(nextScript);
-        });
-    }
-
-    function replaceEventsWheelAjaxContent(html, url, pushState = true) {
-        const parser = new DOMParser();
-        const nextDocument = parser.parseFromString(html, 'text/html');
-        const nextRoot = nextDocument.querySelector('[data-ui-events-wheel-ajax-root]');
-        const currentRoot = document.querySelector('[data-ui-events-wheel-ajax-root]');
-        if (!nextRoot || !currentRoot) {
-            window.location.href = url;
-            return;
-        }
-
-        const nextTitle = nextDocument.querySelector('title');
-        if (nextTitle) {
-            document.title = nextTitle.textContent;
-        }
-
-        const currentPageTitle = document.querySelector('.admin-page-title');
-        const nextPageTitle = nextDocument.querySelector('.admin-page-title');
-        if (currentPageTitle && nextPageTitle) {
-            currentPageTitle.textContent = nextPageTitle.textContent;
-        }
-
-        const importedRoot = document.importNode(nextRoot, true);
-        currentRoot.replaceWith(importedRoot);
-        runEventsWheelAjaxScripts(document.querySelector('[data-ui-events-wheel-ajax-root]'));
-        initEventsPageLocalUi(document);
-
-        if (pushState) {
-            history.pushState({ eventsWheelAjax: true }, '', url);
-        }
-    }
-
-    function loadEventsWheelAjaxUrl(url, pushState = true) {
-        const root = document.querySelector('[data-ui-events-wheel-ajax-root]');
-        if (!root) {
-            window.location.href = url;
-            return Promise.resolve();
-        }
-
-        root.classList.add('is-loading');
-        const isTable = root.querySelector('.ui-events-table-wrap') !== null;
-        if (isTable) {
-            root.innerHTML = `
-                <div class="ui-events-admin-page">
-                    <div class="ui-events-skeleton-box ui-events-skeleton-box--hero"></div>
-                    <div class="admin-card ui-events-admin-panel">
-                        <div class="card-body ui-events-skeleton-card-body">
-                            <div class="ui-events-skeleton-box ui-events-skeleton-box--row"></div>
-                            <div class="ui-events-skeleton-box ui-events-skeleton-box--row"></div>
-                            <div class="ui-events-skeleton-box ui-events-skeleton-box--row"></div>
-                            <div class="ui-events-skeleton-box ui-events-skeleton-box--row"></div>
-                            <div class="ui-events-skeleton-box ui-events-skeleton-box--row-last"></div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        } else {
-            root.innerHTML = `
-                <div class="ui-events-admin-page">
-                    <div class="ui-events-skeleton-box ui-events-skeleton-box--hero"></div>
-                    <div class="ui-events-skeleton-grid">
-                        <div class="ui-events-skeleton-box ui-events-skeleton-box--card"></div>
-                        <div class="ui-events-skeleton-box ui-events-skeleton-box--card"></div>
-                        <div class="ui-events-skeleton-box ui-events-skeleton-box--card"></div>
-                    </div>
-                </div>
-            `;
-        }
-        
-        if (typeof window.adminFetchHtml !== 'function') {
-            window.location.href = url;
-            return Promise.resolve();
-        }
-
-        return window.adminFetchHtml(url, {
-            credentials: 'same-origin',
-            errorMessage: 'Çark sayfası yüklenemedi.',
-            notifyError: false
-        })
-            .then(result => {
-                replaceEventsWheelAjaxContent(result.text, url, pushState);
-            })
-            .catch(() => {
-                window.location.href = url;
-            });
-    }
-
-    function initEventsWheelAjaxNavigation() {
-        if (window.__eventsWheelAjaxNavigationInitialized) return;
-        window.__eventsWheelAjaxNavigationInitialized = true;
-
-        document.addEventListener('click', function(event) {
-            const link = event.target.closest('[data-ui-events-wheel-ajax-link]');
-            if (!link) return;
-            const href = link.getAttribute('href');
-            if (!href || href.charAt(0) === '#') return;
-
-            event.preventDefault();
-            loadEventsWheelAjaxUrl(link.href, true);
-        });
-
-        window.addEventListener('popstate', function() {
-            if (!document.querySelector('[data-ui-events-wheel-ajax-root]')) return;
-            loadEventsWheelAjaxUrl(window.location.href, false);
-        });
-    }
-
-    function eventsAdminTopbarOffset() {
-        const topbar = document.querySelector('.admin-topbar');
-        if (!topbar || typeof topbar.getBoundingClientRect !== 'function') {
-            return 0;
-        }
-
-        const rect = topbar.getBoundingClientRect();
-        return Math.max(0, Math.ceil(rect.bottom));
-    }
-
-    function eventsAdminModalViewportGap() {
-        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
-        return viewportHeight > 0 && viewportHeight < 700 ? 8 : 12;
-    }
-
-    function syncEventsAdminModalViewport(modal) {
-        if (!modal || !modal.style) return;
-
-        let offset = eventsAdminTopbarOffset();
-        const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 0;
-        if (viewportHeight > 0) {
-            offset = Math.min(offset, Math.floor(viewportHeight * 0.35));
-        }
-
-        modal.style.setProperty('--ui-admin-modal-top-offset', offset + 'px');
-        modal.style.setProperty('--ui-admin-modal-viewport-gap', eventsAdminModalViewportGap() + 'px');
-    }
-
-    function scheduleEventsAdminModalViewportSync(modal) {
-        syncEventsAdminModalViewport(modal);
-        if (window.requestAnimationFrame) {
-            window.requestAnimationFrame(() => syncEventsAdminModalViewport(modal));
-            return;
-        }
-        window.setTimeout(() => syncEventsAdminModalViewport(modal), 0);
-    }
-
-    function syncOpenEventsAdminModals() {
-        document.querySelectorAll('[data-ui-events-admin-modal].is-open, [data-ui-events-admin-modal].ui-admin-modal-open').forEach(syncEventsAdminModalViewport);
-    }
-
-    let eventsAdminModalResizeFrame = 0;
-    function requestOpenEventsAdminModalViewportSync() {
-        if (eventsAdminModalResizeFrame) return;
-        if (window.requestAnimationFrame) {
-            eventsAdminModalResizeFrame = window.requestAnimationFrame(() => {
-                eventsAdminModalResizeFrame = 0;
-                syncOpenEventsAdminModals();
-            });
-            return;
-        }
-        syncOpenEventsAdminModals();
-    }
-
-    window.addEventListener('resize', requestOpenEventsAdminModalViewportSync, { passive: true });
-    window.addEventListener('orientationchange', requestOpenEventsAdminModalViewportSync);
-
     function initEventsMasterModal(config) {
         document.querySelectorAll(config.rootSelector).forEach(root => {
             const boundKey = config.boundKey || 'eventsModalBound';
@@ -447,49 +271,11 @@
             const modal = root.querySelector(config.modalSelector);
             const closeButtons = modal ? Array.from(modal.querySelectorAll(config.closeSelector)) : [];
             let lastFocused = null;
-
-            const openAdminModal = (preferredFocus, fallbackFocus) => {
-                if (!modal) return false;
-
-                const commonOptions = {
-                    openClass: 'is-open',
-                    bodyClass: 'ui-admin-dialog-open',
-                    initialFocus: config.initialFocus,
-                    returnFocus: lastFocused,
-                    onClose: () => {
-                        document.body.classList.remove('ui-events-rule-modal-open');
-                    }
-                };
-
-                document.body.classList.add('ui-events-rule-modal-open');
-                scheduleEventsAdminModalViewportSync(modal);
-                window.adminModal.open(modal, commonOptions);
-                scheduleEventsAdminModalViewportSync(modal);
-                const focusTarget = preferredFocus || fallbackFocus;
-                if (focusTarget && typeof focusTarget.focus === 'function') {
-                    window.setTimeout(() => {
-                        if (!modal.hidden && document.activeElement === document.body) {
-                            focusTarget.focus({ preventScroll: true });
-                        }
-                    }, 0);
-                }
-                return true;
-            };
+            let dialog = null;
 
             const closeAdminModal = () => {
                 if (!modal || modal.hidden) return;
-                window.adminModal.close(modal);
-            };
-
-            const getFallbackFocusTarget = () => {
-                if (!modal) return null;
-                return modal.querySelector(
-                    'input:not([type="hidden"]):not([disabled]),' +
-                    'select:not([disabled]),' +
-                    'textarea:not([disabled]),' +
-                    'button:not([disabled]):not([type="hidden"]),' +
-                    '[tabindex]:not([tabindex="-1"])'
-                );
+                dialog?.close();
             };
 
             const activate = panelKey => {
@@ -521,18 +307,16 @@
                 activate(panelKey);
                 if (!modal) return;
 
+                trackEventsDirtyForm(panels.find(panel => panel.getAttribute(config.panelAttr) === panelKey));
                 lastFocused = document.activeElement;
-                const preferredFocus = config.initialFocus ? modal.querySelector(config.initialFocus) : null;
-                const fallbackFocus = preferredFocus || getFallbackFocusTarget();
-                if (openAdminModal(preferredFocus, fallbackFocus)) {
-                    if (!preferredFocus && fallbackFocus && typeof fallbackFocus.focus === 'function') {
-                        window.setTimeout(() => {
-                            if (!modal.hidden && document.activeElement === document.body) {
-                                fallbackFocus.focus({ preventScroll: true });
-                            }
-                        }, 0);
+                dialog = window.adminModal.open(modal, {
+                    initialFocus: config.initialFocus,
+                    returnFocus: lastFocused,
+                    onClose: () => {
+                        if (lastFocused?.isConnected) lastFocused.focus({ preventScroll: true });
                     }
-                }
+                });
+                modal.querySelector(config.initialFocus)?.focus({ preventScroll: true });
             };
 
             const close = () => {
@@ -561,8 +345,16 @@
             });
 
             if (modal) {
+                modal.addEventListener('keydown', event => {
+                    if (event.key !== 'Escape') return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    close();
+                });
                 modal.addEventListener('click', event => {
-                    if (event.target === modal) close();
+                    if (event.target !== modal) return;
+                    event.stopImmediatePropagation();
+                    close();
                 });
             }
             const initial = config.initialAttr ? root.getAttribute(config.initialAttr) : '';
@@ -649,115 +441,89 @@
     }
 
     function initEventsSettingsTabs() {
-        const page = document.querySelector('.ui-events-admin-page[data-ui-events-admin-page="settings"]');
-        if (!page) return;
+        const form = document.querySelector('[data-ui-events-settings-form]');
+        if (!form || form.dataset.eventsSettingsBound === 'true') return;
+        form.dataset.eventsSettingsBound = 'true';
 
-        const tabButtons = Array.from(page.querySelectorAll('.ui-events-tab-btn'));
-        const tabContents = Array.from(page.querySelectorAll('.ui-events-tab-content'));
-        if (tabButtons.length === 0 || tabContents.length === 0) return;
-
-        if (page.dataset.eventsSettingsTabsBound === 'true') return;
-        page.dataset.eventsSettingsTabsBound = 'true';
-
+        const tablist = form.querySelector('.ui-events-settings-tabs');
+        const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+        const panels = Array.from(form.querySelectorAll('.ui-events-settings-panel'));
+        const search = form.querySelector('[data-ui-events-settings-search]');
+        const empty = form.querySelector('[data-ui-events-settings-empty-search]');
         const storageKey = 'ui-events-settings-active-tab';
+        const normalize = value => value.trim().toLocaleLowerCase('tr-TR');
+        const entries = panels.map(panel => ({
+            panel,
+            sections: Array.from(panel.querySelectorAll('[data-ui-events-settings-section]'), section => ({
+                section,
+                rows: Array.from(section.querySelectorAll('[data-ui-events-setting-row]'), row => ({
+                    row,
+                    text: normalize(row.dataset.uiEventsSettingText || '')
+                }))
+            }))
+        }));
+        let activeTab = tabs[0];
 
-        const switchTab = tabName => {
-            const fallback = 'general';
-            const activeButton = page.querySelector('.ui-events-tab-btn[data-tab="' + tabName + '"]')
-                || page.querySelector('.ui-events-tab-btn[data-tab="' + fallback + '"]');
-            const activePanel = page.querySelector('.ui-events-tab-content[data-tab="' + tabName + '"]')
-                || page.querySelector('.ui-events-tab-content[data-tab="' + fallback + '"]');
-
-            if (!activeButton || !activePanel) return;
-
-            tabButtons.forEach(button => {
-                const active = button === activeButton;
-                button.classList.toggle('active', active);
-                button.setAttribute('aria-selected', active ? 'true' : 'false');
+        const update = () => {
+            const query = normalize(search.value);
+            const searching = query !== '';
+            let hasResults = false;
+            tablist.hidden = searching;
+            entries.forEach(({panel, sections}) => {
+                let panelMatches = false;
+                sections.forEach(({section, rows}) => {
+                    let sectionMatches = false;
+                    rows.forEach(({row, text}) => {
+                        row.hidden = searching && !text.includes(query);
+                        sectionMatches ||= !row.hidden;
+                    });
+                    section.hidden = searching && !sectionMatches;
+                    panelMatches ||= sectionMatches;
+                });
+                panel.hidden = searching ? !panelMatches : panel.dataset.tab !== activeTab.dataset.tab;
+                hasResults ||= panelMatches;
             });
-            tabContents.forEach(content => {
-                content.classList.toggle('active', content === activePanel);
-            });
-
-            try {
-                localStorage.setItem(storageKey, activeButton.dataset.tab || fallback);
-            } catch (error) {}
-
-            document.dispatchEvent(new CustomEvent('events:settings-tab-switched'));
+            empty.hidden = !searching || hasResults;
         };
 
-        tabButtons.forEach(button => {
-            button.addEventListener('click', () => {
-                switchTab(button.dataset.tab || 'general');
+        const selectTab = (tab, focus = false) => {
+            activeTab = tab;
+            tabs.forEach(button => {
+                const selected = button === tab;
+                button.classList.toggle('active', selected);
+                button.setAttribute('aria-selected', String(selected));
+                button.tabIndex = selected ? 0 : -1;
+            });
+            if (focus) tab.focus();
+            try {
+                localStorage.setItem(storageKey, tab.dataset.tab);
+            } catch (error) {}
+            update();
+        };
+
+        tabs.forEach((tab, index) => {
+            tab.addEventListener('click', () => selectTab(tab));
+            tab.addEventListener('keydown', event => {
+                const indexByKey = {
+                    ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                    ArrowRight: (index + 1) % tabs.length,
+                    Home: 0,
+                    End: tabs.length - 1
+                };
+                if (!Object.hasOwn(indexByKey, event.key)) return;
+                event.preventDefault();
+                selectTab(tabs[indexByKey[event.key]], true);
             });
         });
+        search.addEventListener('input', update);
 
-        let savedTab = 'general';
+        let savedTab = '';
         try {
-            savedTab = localStorage.getItem(storageKey) || 'general';
+            savedTab = localStorage.getItem(storageKey) || '';
         } catch (error) {}
-        switchTab(savedTab);
-    }
-
-    function initEventsSettingsSearch() {
-        const page = document.querySelector('.ui-events-admin-page[data-ui-events-admin-page="settings"]');
-        if (!page || page.dataset.eventsSettingsSearchBound === 'true') return;
-
-        const input = page.querySelector('[data-ui-events-settings-search]');
-        const form = page.querySelector('[data-ui-events-settings-form]');
-        const rows = Array.from(page.querySelectorAll('[data-ui-events-setting-row]'));
-        const sections = Array.from(page.querySelectorAll('[data-ui-events-settings-section]'));
-        const emptySearch = page.querySelector('[data-ui-events-settings-empty-search]');
-        if (!input || !form || rows.length === 0) return;
-
-        page.dataset.eventsSettingsSearchBound = 'true';
-
-        const normalize = value => String(value || '').toLocaleLowerCase('tr-TR');
-        const update = () => {
-            const query = normalize(input.value.trim());
-            const hasQuery = query !== '';
-            let globalMatches = 0;
-
-            form.classList.toggle('is-searching', hasQuery);
-
-            rows.forEach(row => {
-                const haystack = normalize((row.dataset.uiEventsSettingText || '') + ' ' + row.textContent);
-                const visible = !hasQuery || haystack.includes(query);
-                row.hidden = !visible;
-                if (visible) {
-                    globalMatches += 1;
-                }
-            });
-
-            sections.forEach(section => {
-                const sectionRows = Array.from(section.querySelectorAll('[data-ui-events-setting-row]'));
-                const visibleRows = sectionRows.filter(row => !row.hidden);
-                const empty = section.querySelector('[data-ui-events-section-empty]');
-                const count = section.querySelector('[data-ui-events-section-count]');
-
-                section.hidden = hasQuery && visibleRows.length === 0;
-                if (empty) {
-                    empty.hidden = !hasQuery || visibleRows.length > 0;
-                }
-                if (count) {
-                    count.textContent = hasQuery
-                        ? visibleRows.length + '/' + sectionRows.length + ' ayar'
-                        : sectionRows.length + ' ayar';
-                }
-            });
-
-            const activePanel = page.querySelector('.ui-events-tab-content.active');
-            const activeMatches = activePanel
-                ? Array.from(activePanel.querySelectorAll('[data-ui-events-setting-row]')).filter(row => !row.hidden).length
-                : globalMatches;
-            if (emptySearch) {
-                emptySearch.hidden = !hasQuery || activeMatches > 0;
-            }
-        };
-
-        input.addEventListener('input', update);
-        document.addEventListener('events:settings-tab-switched', update);
-        update();
+        const invalidPanel = form.querySelector('[aria-invalid="true"]')?.closest('.ui-events-settings-panel');
+        const requestedTab = invalidPanel?.dataset.tab || savedTab;
+        selectTab(tabs.find(tab => tab.dataset.tab === requestedTab) || activeTab);
     }
 
     let eventsSettingsNumberFormatter = null;
@@ -896,7 +662,6 @@
         initEventsRewardFilters();
         initEventsWheelHistoryTabs();
         initEventsSettingsTabs();
-        initEventsSettingsSearch();
         initEventsSettingsReadableValues();
         initEventsPendingRewardBulkActions();
 
@@ -1112,38 +877,17 @@
         }
     }
 
-    function eventsAdminBaseUri() {
-        const meta = document.querySelector('meta[name="app-base-uri"]');
-        if (meta && meta.getAttribute('content')) {
-            return meta.getAttribute('content').replace(/\/$/, '');
-        }
-
-        const script = document.querySelector('script[src*="/events/assets/js/admin-ui.js"]');
-        if (script && script.src) {
-            try {
-                const url = new URL(script.src, window.location.href);
-                const marker = '/events/assets/js/admin-ui.js';
-                const markerIndex = url.pathname.indexOf(marker);
-                if (markerIndex >= 0) {
-                    return url.origin + url.pathname.slice(0, markerIndex);
-                }
-            } catch (error) {}
-        }
-
-        const match = window.location.pathname.match(/^(.*?)(?:\/admin|\/events)(?:\/|$)/);
-        return match ? window.location.origin + match[1] : '';
-    }
-
     async function submitEventsDrawForm(form) {
         const button = form.querySelector('button[type="submit"], button:not([type])');
         const formData = new FormData(form);
 
+        if (button?.disabled) return;
         if (button) button.disabled = true;
         try {
             if (typeof window.adminFetchJson !== 'function') {
                 throw new Error('Admin API helper yuklenemedi.');
             }
-            const data = await window.adminFetchJson(eventsAdminBaseUri() + '/events/api/raffle-draw', {
+            const data = await window.adminFetchJson(form.action, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -1385,37 +1129,40 @@
         const message = savebar.querySelector('[data-ui-events-savebar-message]') || savebar.querySelector('span');
         if (!message) return;
 
-        if (!savebar.dataset.eventsDefaultMessage) {
+        if (!Object.hasOwn(savebar.dataset, 'eventsDefaultMessage')) {
             savebar.dataset.eventsDefaultMessage = message.textContent.trim();
         }
 
         savebar.classList.toggle('ui-events-savebar-dirty', isDirty);
         message.textContent = isDirty
-            ? (savebar.dataset.eventsDirtyMessage || 'Kaydedilmemiş değişiklikler var.')
+            ? (savebar.dataset.uiEventsDirtyMessage || 'Kaydedilmemiş değişiklikler var.')
             : savebar.dataset.eventsDefaultMessage;
     }
 
+    function trackEventsDirtyForm(form) {
+        if (!(form instanceof HTMLFormElement) || form.dataset.eventsDirtyBound === 'true') return;
+        if (!form.querySelector('.ui-events-settings-savebar, .ui-events-rule-savebar')) return;
+
+        form.dataset.eventsDirtyBound = 'true';
+        const initialSnapshot = formSnapshot(form);
+        const update = () => {
+            const isDirty = formSnapshot(form) !== initialSnapshot;
+            form.classList.toggle('is-dirty', isDirty);
+            updateDirtySavebar(form, isDirty);
+        };
+        form.addEventListener('input', update);
+        form.addEventListener('change', update);
+    }
+
     function initEventsDirtyForms() {
-        const trackedForms = Array.from(document.querySelectorAll('.ui-events-admin-page form')).filter(form => {
-            return form.querySelector('input[name="_events_action"]') && !form.matches('.ui-events-inline-form');
+        const page = document.querySelector('.ui-events-admin-page');
+        if (!page) return;
+
+        page.querySelectorAll('form').forEach(form => {
+            if (!form.closest('[hidden]')) trackEventsDirtyForm(form);
         });
-
-        trackedForms.forEach(form => {
-            form.dataset.eventsInitialSnapshot = formSnapshot(form);
-            updateDirtySavebar(form, false);
-
-            const update = () => {
-                const isDirty = formSnapshot(form) !== form.dataset.eventsInitialSnapshot;
-                form.classList.toggle('is-dirty', isDirty);
-                updateDirtySavebar(form, isDirty);
-            };
-
-            form.addEventListener('input', update);
-            form.addEventListener('change', update);
-            form.addEventListener('submit', () => {
-                form.classList.remove('is-dirty');
-                updateDirtySavebar(form, false);
-            });
+        page.addEventListener('focusin', event => {
+            trackEventsDirtyForm(event.target.closest('form'));
         });
     }
 
@@ -1432,7 +1179,7 @@
 
     function initEventsActionDropdowns() {
         document.addEventListener('click', function(event) {
-            const btn = event.target.closest('.ui-events-action-dropdown-btn');
+            const btn = event.target.closest('.ui-events-action-dropdown-btn:not([popovertarget])');
             if (btn) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1472,7 +1219,6 @@
         initEventsPageLocalUi(document);
         initEventsPrizeCodeControls();
         initEventsAjaxForms();
-        initEventsWheelAjaxNavigation();
         initEventsActionDropdowns();
     }
 

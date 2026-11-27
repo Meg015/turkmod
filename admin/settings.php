@@ -1316,9 +1316,9 @@ if (!function_exists('settingsBuildEmailTestHtml')) {
                 'icon' => 'bi-send-check',
                 'schedule' => '* * * * *',
                 'schedule_label' => 'Her 1 dakika',
-                'cli' => $phpBinaryCommand . ' ' . settingsCronShellArg($scriptPath('send-bulk-email-campaigns.php')) . ' --limit=100',
-                'http' => settingsCronHttpCommand($buildUrl('/cron/send-bulk-email-campaigns.php', ['limit' => '100'])),
-                'url' => $buildUrl('/cron/send-bulk-email-campaigns.php', ['limit' => '100']),
+                'cli' => $phpBinaryCommand . ' ' . settingsCronShellArg($scriptPath('send-bulk-email-campaigns.php')),
+                'http' => settingsCronHttpCommand($buildUrl('/cron/send-bulk-email-campaigns.php')),
+                'url' => $buildUrl('/cron/send-bulk-email-campaigns.php'),
             ],
             'verification_reminders' => [
                 'job_key' => 'verification_reminders',

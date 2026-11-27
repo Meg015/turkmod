@@ -1288,13 +1288,14 @@ function adminRenderLogClearModal(array $config): void
     include __DIR__ . '/partials/log-clear-modal.php';
 }
 
-function adminLogCleanupAudit(?PDO $pdo, string $actionType, string $scope, int $deleted, array $context = []): void
+function adminLogCleanupAudit(?PDO $pdo, string $actionType, string $scope, int $deleted, array $context = []): int
 {
     if (!$pdo instanceof PDO || !function_exists('adminAuditLogger')) {
-        return;
+        return 0;
     }
 
     $subjectMap = [
+        'all_logs_cleared' => 'Tüm günlükler',
         'admin_action_log_cleared' => 'Yönetici işlem günlüğü',
         'activity_logs_cleared' => 'Kullanıcı işlem günlüğü',
         'application_logs_cleared' => 'Uygulama logları',
@@ -1327,7 +1328,7 @@ function adminLogCleanupAudit(?PDO $pdo, string $actionType, string $scope, int 
         'actor_id' => adminCurrentUserId(),
     ], $context);
 
-    adminAuditLogger()->logAction(
+    return adminAuditLogger()->logAction(
         $pdo,
         $actionType,
         'logs',
@@ -4336,30 +4337,19 @@ function saveAdminSettings(?PDO $pdo, array $input): void
 function getAdminCategories(?PDO $pdo, bool $activeOnly = false): array
 {
     if (!$pdo) {
-        return [
-            ['id' => 1, 'parent_id' => null, 'name' => 'Genel', 'slug' => 'genel', 'description' => '', 'status' => 'active', 'display_order' => 0, 'seo_title' => '', 'seo_description' => '', 'topic_count' => 0],
-        ];
+        return [];
     }
 
     ensureAdminSchema($pdo);
 
-    try {
-        $where = $activeOnly ? "WHERE cat.status = 'active' AND cat.deleted_at IS NULL" : "WHERE cat.deleted_at IS NULL";
-        $stmt = $pdo->query("SELECT cat.*, COUNT(t.id) AS topic_count
-            FROM categories cat
-            LEFT JOIN topics t ON t.category_id = cat.id AND t.deleted_at IS NULL
-            {$where}
-            GROUP BY cat.id
-            ORDER BY COALESCE(cat.parent_id, 0), cat.display_order, cat.name");
-        $rows = $stmt->fetchAll();
-        if (!empty($rows)) {
-            return $rows;
-        }
-    } catch (Throwable $e) {
-        return [];
-    }
-
-    return [];
+    $where = $activeOnly ? "WHERE cat.status = 'active' AND cat.deleted_at IS NULL" : "WHERE cat.deleted_at IS NULL";
+    $stmt = $pdo->query("SELECT cat.*, COUNT(t.id) AS topic_count
+        FROM categories cat
+        LEFT JOIN topics t ON t.category_id = cat.id AND t.deleted_at IS NULL
+        {$where}
+        GROUP BY cat.id
+        ORDER BY COALESCE(cat.parent_id, 0), cat.display_order, cat.name");
+    return $stmt->fetchAll();
 }
 
 function buildAdminCategoryTree(array $categories, ?int $parentId = null, int $depth = 0): array
@@ -4419,13 +4409,7 @@ function getAdminCategoryDescendantIds(array $categories, int $categoryId): arra
 
 function getAdminCategoryOptions(?PDO $pdo): array
 {
-    $categories = getAdminCategories($pdo, true);
-    if (empty($categories) && $pdo) {
-        ensureDefaultCategory($pdo);
-        $categories = getAdminCategories($pdo, true);
-    }
-
-    return buildAdminCategoryTree($categories);
+    return buildAdminCategoryTree(getAdminCategories($pdo, true));
 }
 
 function categoryHasTopics(?PDO $pdo, int $id): bool

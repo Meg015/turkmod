@@ -387,8 +387,19 @@
 (function () {
     'use strict';
 
-    function getConfig() {
+    function getConfig(position) {
         var container = document.getElementById('toastContainer');
+        if (position === 'bottom-right' && (!container || !container.classList.contains('toast-pos-bottom-right') || container.classList.contains('is-hidden'))) {
+            var messageContainer = document.getElementById('messageToastContainer');
+            if (!messageContainer && document.body) {
+                messageContainer = document.createElement('div');
+                messageContainer.id = 'messageToastContainer';
+                messageContainer.className = 'topic-toast-container toast-pos-bottom-right';
+                messageContainer.setAttribute('aria-live', 'polite');
+                document.body.appendChild(messageContainer);
+            }
+            container = messageContainer;
+        }
         if (!container) return null;
         var d = container.dataset || {};
         return {
@@ -468,10 +479,10 @@
     }
 
     window.showToast = function (message, type, duration) {
-        var cfg = getConfig();
+        var args = normalizeArgs(message, type, duration);
+        var cfg = getConfig(args.options.position);
         if (!cfg) return;
 
-        var args = normalizeArgs(message, type, duration);
         var options = args.options;
         var clickUrl = resolveSafeClickUrl(options.clickUrl);
         type = args.type;

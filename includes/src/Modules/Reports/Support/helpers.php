@@ -216,9 +216,3 @@ function updateSelectedReportsStatus(?PDO $pdo, string $scope, array $reportIds,
     return (new ReportStatusService(reportsSchemaService(), reportNotificationService()))
         ->updateSelected($pdo, $scope, $reportIds, $status, trim($adminNote) === '' ? null : $adminNote, $actorId);
 }
-
-/** @return array{reports:int,events:int,notifications:int,activities:int,user_activities:int} */
-function deleteAllTopicReports(?PDO $pdo, ?int $actorId = null): array
-{
-    return topicReportService()->deleteAll($pdo, $actorId);
-}

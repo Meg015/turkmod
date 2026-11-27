@@ -56,11 +56,11 @@ function notification_user_preference_groups(): array
             'tab' => 'in_app',
             'key' => 'notif_group_header',
             'icon' => 'bi-bell',
-            'title' => 'Site Ici Bildirim Merkezi',
-            'description' => 'Header rozeti, acilir bildirim listesi ve gelen kutusunda gorunen bildirim tonlarini yonetin.',
+            'title' => 'Site İçi Bildirim Merkezi',
+            'description' => 'Üst menüdeki bildirim merkezini ve almak istediğiniz bildirim türlerini yönetin.',
             'default' => '1',
             'items' => [
-                ['key' => 'notif_browser_push', 'icon' => 'bi-bell', 'title' => 'Header bildirim merkezi', 'description' => 'Okunmamis rozeti ve acilir bildirim listesini ust menude goster.', 'default' => '1'],
+                ['key' => 'notif_browser_push', 'icon' => 'bi-bell', 'title' => 'Üst menü bildirim merkezi', 'description' => 'Üst menüde okunmamış bildirim rozetini ve açılır bildirim listesini göster.', 'default' => '1'],
                 ['key' => 'notif_type_info', 'icon' => 'bi-info-circle', 'title' => 'Bilgi bildirimleri', 'description' => 'Genel bilgilendirme ve standart platform duyurulari.', 'default' => '1'],
                 ['key' => 'notif_type_success', 'icon' => 'bi-check2-circle', 'title' => 'Basari bildirimleri', 'description' => 'Tamamlanan islem, onay ve olumlu sonuc bildirimleri.', 'default' => '1'],
                 ['key' => 'notif_type_warning', 'icon' => 'bi-exclamation-triangle', 'title' => 'Uyari bildirimleri', 'description' => 'Dikkat gerektiren hesap ve icerik uyarilari.', 'default' => '1'],
@@ -71,8 +71,8 @@ function notification_user_preference_groups(): array
             'tab' => 'in_app',
             'key' => 'notif_group_events',
             'icon' => 'bi-activity',
-            'title' => 'Site Ici Bildirim Olaylari',
-            'description' => 'Yorum, mesaj, favori konu ve moderasyon olaylarindan hangilerinin site icinde gorunecegini secin.',
+            'title' => 'Site İçi Bildirim Olayları',
+            'description' => 'Yorum, mesaj, favori konu ve moderasyon olayları için almak istediğiniz bildirimleri seçin.',
             'default' => '1',
             'items' => notificationEventPreferenceItems(),
         ],
@@ -81,12 +81,12 @@ function notification_user_preference_groups(): array
             'key' => '',
             'icon' => 'bi-layout-text-sidebar-reverse',
             'title' => 'Okuma Deneyimi',
-            'description' => 'Bildirim listesinin acilis ve yogunluk davranisini ayarlayin.',
+            'description' => 'Bildirim listesinin açılış ve yoğunluk davranışını ayarlayın.',
             'default' => '1',
             'items' => [
-                ['key' => 'notif_auto_mark_on_open', 'icon' => 'bi-check2-all', 'title' => 'Link acinca okundu yap', 'description' => 'Bildirim baglantisina tikladiginizda bildirimi otomatik okundu olarak isaretle.', 'default' => '1'],
-                ['key' => 'notif_compact_view', 'icon' => 'bi-layout-text-sidebar-reverse', 'title' => 'Kompakt gorunum', 'description' => 'Gelen kutusunda daha sik araliklarla daha fazla bildirimi ayni anda goster.', 'default' => '0'],
-                ['key' => 'message_notification_sound_enabled', 'icon' => 'bi-volume-up', 'title' => 'Özel mesaj sesi', 'description' => 'Yeni özel mesaj bildirimi gösterildiğinde kısa bir ses çal.', 'default' => '0'],
+                ['key' => 'notif_auto_mark_on_open', 'icon' => 'bi-check2-all', 'title' => 'Bağlantıyı açınca okundu yap', 'description' => 'Bildirim bağlantısını açtığınızda bildirimi otomatik olarak okundu işaretle.', 'default' => '1'],
+                ['key' => 'notif_compact_view', 'icon' => 'bi-layout-text-sidebar-reverse', 'title' => 'Kompakt görünüm', 'description' => 'Gelen kutusunda bildirimler arasındaki boşluğu azalt.', 'default' => '0'],
+                ['key' => 'message_notification_sound_enabled', 'icon' => 'bi-volume-up', 'title' => 'Özel mesaj sesi', 'description' => 'Yeni özel mesaj bildirimi gösterildiğinde kısa bir ses çal.', 'default' => '1'],
                 ['key' => 'message_desktop_notifications_enabled', 'icon' => 'bi-display', 'title' => 'Masaüstü mesaj bildirimi', 'description' => 'Site arka plandayken tarayıcının masaüstü bildirimini göster.', 'default' => '0'],
             ],
         ],
@@ -95,31 +95,16 @@ function notification_user_preference_groups(): array
             'key' => 'notif_group_email',
             'icon' => 'bi-envelope-check',
             'title' => 'E-posta Bildirimleri',
-            'description' => 'E-posta ile gonderilecek hesap, guvenlik ve icerik bildirimlerini site ici tercihlerden bagimsiz yonetin.',
+            'description' => 'E-posta bildirimlerini site içi tercihlerden bağımsız yönetin.',
             'default' => '1',
             'items' => array_merge(
                 [
-                    ['key' => 'notif_email_updates', 'icon' => 'bi-envelope', 'title' => 'E-posta teslimi', 'description' => 'E-posta destekleyen bildirimler hesabinizdaki e-posta adresine kuyruklanir.', 'default' => '1'],
+                    ['key' => 'notif_email_updates', 'icon' => 'bi-envelope', 'title' => 'E-posta teslimi', 'description' => 'E-posta kanalı açık olan bildirimleri hesabınıza kayıtlı adrese gönder.', 'default' => '1'],
                 ],
                 notificationEmailEventPreferenceItems()
             ),
         ],
     ];
-}
-
-function notification_user_setting_keys(): array
-{
-    $keys = [];
-    foreach (notification_user_preference_groups() as $group) {
-        if (!empty($group['key'])) {
-            $keys[] = (string) $group['key'];
-        }
-        foreach ($group['items'] as $item) {
-            $keys[] = $item['key'];
-        }
-    }
-
-    return array_values(array_unique($keys));
 }
 
 function notification_user_default_settings(): array
@@ -137,12 +122,23 @@ function notification_user_default_settings(): array
     return $defaults;
 }
 
-function notification_preference_effect_text(array $item, string $channel, bool $enabled): string
+function notification_preference_effect_text(string $key, string $channel, bool $enabled): string
 {
-    $title = trim((string) ($item['title'] ?? 'Bu bildirim'));
-    $title = $title !== '' ? $title : 'Bu bildirim';
-    $normalizedTitle = mb_strtolower($title, 'UTF-8');
-    $key = (string) ($item['key'] ?? '');
+    if ($key === 'notif_browser_push') {
+        return $enabled ? 'Açık: Üst menüde bildirim rozeti ve liste gösterilir.' : 'Kapalı: Üst menüdeki rozet ve liste sessize alınır.';
+    }
+
+    if ($key === 'notif_auto_mark_on_open') {
+        return $enabled ? 'Açık: Bağlantıyı açmak bildirimi okundu yapar.' : 'Kapalı: Bağlantıyı açmak okunma durumunu değiştirmez.';
+    }
+
+    if ($key === 'notif_compact_view') {
+        return $enabled ? 'Açık: Gelen kutusu daha sık aralıklarla gösterilir.' : 'Kapalı: Gelen kutusu standart aralıklarla gösterilir.';
+    }
+
+    if ($key === 'notif_email_updates') {
+        return $enabled ? 'Açık: Seçtiğiniz bildirimler e-posta ile gönderilebilir.' : 'Kapalı: Tercihe bağlı bildirimler e-posta ile gönderilmez.';
+    }
 
     if ($key === 'message_notification_sound_enabled') {
         return $enabled
@@ -158,13 +154,13 @@ function notification_preference_effect_text(array $item, string $channel, bool 
 
     if ($channel === 'email') {
         return $enabled
-            ? 'Acik: ' . $normalizedTitle . ' icin e-posta alirsiniz.'
-            : 'Kapali: ' . $normalizedTitle . ' icin e-posta almazsiniz.';
+            ? 'Açık: E-posta kanalı etkinse bu olay için bildirim alırsınız.'
+            : 'Kapalı: Bu olay için e-posta bildirimi almazsınız.';
     }
 
     return $enabled
-        ? 'Acik: ' . $normalizedTitle . ' icin yeni bildirim alirsiniz.'
-        : 'Kapali: ' . $normalizedTitle . ' icin yeni bildirim almazsiniz.';
+        ? 'Açık: Bu tercih kapsamındaki yeni bildirimler alınır.'
+        : 'Kapalı: Bu tercih kapsamındaki yeni bildirimler alınmaz.';
 }
 
 function notification_enabled_types(array $settings): array
@@ -230,30 +226,43 @@ if (!in_array($filter, $allowedFilters, true)) {
     $filter = 'all';
 }
 
+$activePreferenceSection = ($_GET['section'] ?? '') === 'email' ? 'email' : 'in_app';
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_settings') {
-    if (!verify_csrf_token($_POST['_token'] ?? '')) {
+    $settingsRedirect = $notificationsBaseUrl . '?tab=settings';
+    if (($_POST['section'] ?? '') === 'email') {
+        $settingsRedirect .= '&section=email';
+    }
+    $submittedToken = $_POST['_token'] ?? '';
+    if (!is_string($submittedToken) || !verify_csrf_token($submittedToken)) {
         flash('error', 'Güvenlik hatası.');
-        header('Location: ' . $notificationsBaseUrl . '?tab=settings');
+        header('Location: ' . $settingsRedirect, true, 303);
         exit;
     }
 
-    $recommendedSettings = notification_user_default_settings();
-    $useRecommendedSettings = (string) ($_POST['preset'] ?? '') === 'recommended';
-
-    foreach (notification_user_setting_keys() as $key) {
-        $value = $useRecommendedSettings
-            ? (string) ($recommendedSettings[$key] ?? '1')
-            : (isset($_POST[$key]) ? '1' : '0');
-        $stmt = $pdo->prepare("
-            INSERT INTO user_settings (user_id, setting_key, setting_value)
-            VALUES (?, ?, ?)
-            ON DUPLICATE KEY UPDATE setting_value = ?
-        ");
-        $stmt->execute([$userId, $key, $value, $value]);
+    $useRecommendedSettings = ($_POST['preset'] ?? '') === 'recommended';
+    $rows = [];
+    $params = [];
+    foreach (notification_user_default_settings() as $key => $default) {
+        $rows[] = '(?, ?, ?)';
+        $params[] = $userId;
+        $params[] = $key;
+        $params[] = $useRecommendedSettings ? $default : (($_POST[$key] ?? '') === '1' ? '1' : '0');
     }
 
-    flash('success', $useRecommendedSettings ? 'Bildirim ayarları önerilen düzene alındı.' : 'Bildirim ayarlarınız başarıyla güncellendi.');
-    header('Location: ' . $notificationsBaseUrl . '?tab=settings');
+    try {
+        $stmt = $pdo->prepare(
+            'INSERT INTO user_settings (user_id, setting_key, setting_value) VALUES ' . implode(', ', $rows)
+            . ' ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)'
+        );
+        $stmt->execute($params);
+        flash('notification_preferences_saved', '1');
+        flash('success', $useRecommendedSettings ? 'Bildirim ayarları önerilen düzene alındı.' : 'Bildirim ayarlarınız başarıyla güncellendi.');
+    } catch (Throwable $e) {
+        error_log('Notification user settings could not be saved: ' . $e->getMessage());
+        flash('error', 'Bildirim ayarları kaydedilemedi. Lütfen tekrar deneyin.');
+    }
+
+    header('Location: ' . $settingsRedirect, true, 303);
     exit;
 }
 
@@ -417,6 +426,7 @@ $notifications_tab_list = $tab === 'list';
 $notifications_tab_settings = $tab === 'settings';
 $notifications_success = (string) ($successMsg ?? '');
 $notifications_error = (string) ($errorMsg ?? '');
+$notifications_preferences_saved = get_flash('notification_preferences_saved') === '1' ? '1' : '0';
 $notifications_result_count = (string) (int) $totalFilteredNotifications;
 $notifications_center_enabled = $notificationCenterEnabled;
 $notifications_empty_tips_enabled = $emptyStateTipsEnabled;
@@ -493,10 +503,10 @@ $notifications_has_next = $page < $totalPages;
 $notifications_page_label = (string) (int) $page;
 $notifications_total_pages_label = (string) (int) $totalPages;
 $notification_preference_tabs = [
-    'in_app' => ['icon' => 'bi-bell', 'label' => 'Site Ici Bildirimler'],
+    'in_app' => ['icon' => 'bi-bell', 'label' => 'Site İçi Bildirimler'],
     'email' => ['icon' => 'bi-envelope-check', 'label' => 'E-posta Bildirimleri'],
 ];
-$notification_preference_active_tab = 'in_app';
+$notification_preference_active_tab = $activePreferenceSection;
 $notification_preference_tab_items = [];
 foreach ($notification_preference_tabs as $preferenceTabKey => $preferenceTabMeta) {
     $notification_preference_tab_items[] = [
@@ -524,8 +534,8 @@ foreach (notification_user_preference_groups() as $preferenceGroup) {
         $preferenceItemChecked = notification_setting_checked($userSettings, $preferenceItemKey, $preferenceItemDefault);
         $preferenceItemEnabled = $preferenceItemChecked !== '';
         $preferenceItemChannel = (string) ($preferenceGroup['tab'] ?? 'in_app');
-        $enabledEffect = notification_preference_effect_text($preferenceItem, $preferenceItemChannel, true);
-        $disabledEffect = notification_preference_effect_text($preferenceItem, $preferenceItemChannel, false);
+        $enabledEffect = notification_preference_effect_text($preferenceItemKey, $preferenceItemChannel, true);
+        $disabledEffect = notification_preference_effect_text($preferenceItemKey, $preferenceItemChannel, false);
         $items[] = [
             'key' => $preferenceItemKey,
             'input_id' => 'notif-setting-' . preg_replace('/[^a-z0-9_-]+/i', '-', $preferenceItemKey),
@@ -554,6 +564,7 @@ foreach (notification_user_preference_groups() as $preferenceGroup) {
         'title' => (string) ($preferenceGroup['title'] ?? ''),
         'description' => (string) ($preferenceGroup['description'] ?? ''),
         'checked' => $groupChecked,
+        'switch_label' => $groupKey === 'notif_group_header' ? 'Üst menüde etkin tut' : 'Grubu etkin tut',
         'is_enabled' => $groupChecked !== '',
         'items' => $items,
     ];
@@ -585,6 +596,7 @@ require_once $projectRoot . '/includes/public-header.php';
 <main
     class="public-container public-content notifications-shell <?= notification_bool_setting($userSettings, 'notif_compact_view', '0') ? 'is-compact' : '' ?> <?= $readMoreEnabled ? '' : 'is-readmore-disabled' ?> ui-container ui-section"
     data-notifications-page
+    data-notifications-preferences-saved="<?= $notifications_preferences_saved ?>"
     data-notifications-csrf="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>"
     data-notifications-read-endpoint="<?= htmlspecialchars($notificationsReadEndpoint, ENT_QUOTES, 'UTF-8') ?>"
     data-notifications-delete-endpoint="<?= htmlspecialchars($notificationsDeleteEndpoint, ENT_QUOTES, 'UTF-8') ?>"
@@ -803,6 +815,7 @@ require_once $projectRoot . '/includes/public-header.php';
                 <form method="POST" action="<?= htmlspecialchars($notificationsBaseUrl, ENT_QUOTES, 'UTF-8') ?>?tab=settings" class="notification-settings">
                     <input type="hidden" name="_token" value="<?= htmlspecialchars($csrfToken) ?>">
                     <input type="hidden" name="action" value="save_settings">
+                    <input type="hidden" name="section" value="<?= htmlspecialchars($notification_preference_active_tab, ENT_QUOTES, 'UTF-8') ?>">
 
                     <div class="settings-intro">
                         <div>
@@ -848,7 +861,7 @@ require_once $projectRoot . '/includes/public-header.php';
                                 </div>
                                 <?php if (!empty($preferenceGroup['key'])): ?>
                                     <label class="settings-group-switch" for="<?= htmlspecialchars((string) $preferenceGroup['input_id'], ENT_QUOTES, 'UTF-8') ?>">
-                                        <span class="settings-group-switch-text">Grubu aktif tut</span>
+                                        <span class="settings-group-switch-text"><?= htmlspecialchars($preferenceGroup['switch_label'], ENT_QUOTES, 'UTF-8') ?></span>
                                         <span class="notification-switch">
                                             <input
                                                 id="<?= htmlspecialchars((string) $preferenceGroup['input_id'], ENT_QUOTES, 'UTF-8') ?>"

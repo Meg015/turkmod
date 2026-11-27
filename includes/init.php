@@ -3305,23 +3305,27 @@ function permanentlyDeleteTopic(
     ?PDO $pdo,
     int $topicId,
     string $baseUri = "",
+    ?string $expectedDeletedAt = null,
 ): array {
     if (!$pdo || $topicId <= 0) {
         return ["success" => false, "message" => "Geçersiz konu seçildi."];
     }
 
     try {
+        $pdo->beginTransaction();
         $stmt = $pdo->prepare(
-            "SELECT id, deleted_at, primary_media_file_id FROM topics WHERE id = ? LIMIT 1",
+            "SELECT deleted_at FROM topics WHERE id = ? FOR UPDATE",
         );
         $stmt->execute([$topicId]);
         $topic = $stmt->fetch(PDO::FETCH_ASSOC);
 
         if (!$topic) {
+            $pdo->rollBack();
             return ["success" => false, "message" => "Konu bulunamadı."];
         }
 
         if (empty($topic["deleted_at"])) {
+            $pdo->rollBack();
             return [
                 "success" => false,
                 "message" =>
@@ -3329,10 +3333,22 @@ function permanentlyDeleteTopic(
             ];
         }
 
+        if ($expectedDeletedAt !== null && (string) $topic["deleted_at"] !== $expectedDeletedAt) {
+            $pdo->rollBack();
+            return ["success" => false, "message" => "Konunun çöp kutusundaki durumu değişti."];
+        }
+
         $paths = [];
 
         $mediaStmt = $pdo->prepare(
-            "SELECT path FROM media_files WHERE topic_id = ?",
+            "SELECT DISTINCT media.path
+                FROM media_files media
+                WHERE media.topic_id = ? AND media.disk = 'local'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM media_files shared
+                      WHERE shared.path = media.path AND shared.disk = 'local'
+                        AND (shared.topic_id IS NULL OR shared.topic_id <> media.topic_id)
+                  )",
         );
         $mediaStmt->execute([$topicId]);
         foreach (
@@ -3351,12 +3367,10 @@ function permanentlyDeleteTopic(
         $paths = array_values(array_unique(array_filter($paths)));
 
         $linkedImportsStmt = $pdo->prepare(
-            "SELECT id, bot_site_id, status FROM bot_imports WHERE topic_id = ?",
+            "SELECT id, bot_site_id, status FROM bot_imports WHERE topic_id = ? ORDER BY id FOR UPDATE",
         );
         $linkedImportsStmt->execute([$topicId]);
         $linkedImports = $linkedImportsStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
-
-        $pdo->beginTransaction();
 
         if (!empty($linkedImports)) {
             $resetImportStmt = $pdo->prepare(
@@ -3392,14 +3406,6 @@ function permanentlyDeleteTopic(
         }
 
         $pdo->commit();
-
-        seoInvalidateSitemapCaches();
-        foreach ($paths as $path) {
-            topicDeletePhysicalFile($path);
-        }
-
-        logActivity($pdo, "topic_deleted_permanently", "topic", $topicId);
-        return ["success" => true, "message" => "Konu kalıcı olarak silindi."];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -3413,6 +3419,21 @@ function permanentlyDeleteTopic(
             ),
         ];
     }
+
+    foreach ($paths as $path) {
+        try {
+            topicDeletePhysicalFile($path);
+        } catch (Throwable $e) {
+            appLogException($e, ["source" => "permanentlyDeleteTopic.media", "topic_id" => $topicId]);
+        }
+    }
+    try {
+        seoInvalidateSitemapCaches();
+        logActivity($pdo, "topic_deleted_permanently", "topic", $topicId);
+    } catch (Throwable $e) {
+        appLogException($e, ["source" => "permanentlyDeleteTopic", "topic_id" => $topicId]);
+    }
+    return ["success" => true, "message" => "Konu kalıcı olarak silindi."];
 }
 
 /**

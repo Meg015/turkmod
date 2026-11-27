@@ -72,7 +72,7 @@ echo "\n--- 1. Cleanup (Eski Logları Temizleme) ---\n";
 echo "\n--- 2. Expire Rewards (Süresi Dolan Ödüller) ---\n";
 (function() use ($pdo, &$cronHadIssues) {
     try {
-        $expired = $pdo->exec("UPDATE events_user_rewards SET status = 'expired', updated_at = NOW() WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at < NOW()");
+        $expired = $pdo->exec("UPDATE events_user_rewards SET status = 'expired', updated_at = NOW() WHERE status = 'pending' AND expires_at <= NOW()");
         if ($expired > 0) {
             eventsAuditLog($pdo, 'reward_expire', 'cron', null, ['expired_count' => (int)$expired], null);
         }

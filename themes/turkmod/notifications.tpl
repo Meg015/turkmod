@@ -1,4 +1,4 @@
-<main class="{notifications_shell_class}" data-ui-style-number="--notification-message-lines:{notifications_message_lines}" data-notifications-page data-notifications-csrf="{notifications_csrf_token}" data-notifications-read-endpoint="{notifications_read_endpoint}" data-notifications-delete-endpoint="{notifications_delete_endpoint}" data-notifications-read-more="{notifications_read_more_js}" data-notifications-auto-mark="{notifications_auto_mark_js}">
+<main class="{notifications_shell_class}" data-ui-style-number="--notification-message-lines:{notifications_message_lines}" data-notifications-page data-notifications-preferences-saved="{notifications_preferences_saved}" data-notifications-csrf="{notifications_csrf_token}" data-notifications-read-endpoint="{notifications_read_endpoint}" data-notifications-delete-endpoint="{notifications_delete_endpoint}" data-notifications-read-more="{notifications_read_more_js}" data-notifications-auto-mark="{notifications_auto_mark_js}">
     <section class="notifications-hero" aria-labelledby="notifications-title">
         <div>
             <span class="notifications-kicker"><i class="bi bi-bell" aria-hidden="true"></i> Hesap Merkezi</span>
@@ -150,11 +150,12 @@
             <form method="POST" action="{notifications_settings_url}" class="notification-settings">
                 <input type="hidden" name="_token" value="{notifications_csrf_token}">
                 <input type="hidden" name="action" value="save_settings">
+                <input type="hidden" name="section" value="{notification_preference_active_tab}">
 
                 <div class="settings-intro">
                     <div>
                         <h2>Bildirim Tercihleri</h2>
-                        <p>Site ici ve e-posta bildirimlerini birbirinden bagimsiz yonetin. Kritik hesap ve guvenlik bildirimleri gerektiginde yine gosterilebilir.</p>
+                        <p>Site içi ve e-posta bildirimlerini birbirinden bağımsız yönetin. Kritik hesap ve güvenlik bildirimleri gerektiğinde yine gösterilebilir.</p>
                     </div>
                     <i class="bi bi-shield-check" aria-hidden="true"></i>
                 </div>
@@ -179,7 +180,7 @@
                         </div>
                         {if notification_preference_group.has_key}
                         <label class="settings-group-switch" for="{notification_preference_group.input_id}">
-                            <span class="settings-group-switch-text">Grubu aktif tut</span>
+                            <span class="settings-group-switch-text">{notification_preference_group.switch_label}</span>
                             <span class="notification-switch">
                                 <input id="{notification_preference_group.input_id}" type="checkbox" name="{notification_preference_group.key}" value="1" data-notification-group-toggle {notification_preference_group.checked}>
                                 <span class="notification-slider"></span>
@@ -216,11 +217,11 @@
                 <div class="settings-actions">
                     <button type="submit" class="settings-save-btn">
                         <i class="bi bi-check2-circle" aria-hidden="true"></i>
-                        <span>Ayarlari Kaydet</span>
+                        <span>Ayarları Kaydet</span>
                     </button>
                     <button type="submit" class="settings-reset-btn" name="preset" value="recommended">
                         <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                        <span>Onerilen Ayarlara Don</span>
+                        <span>Önerilen Ayarlara Dön</span>
                     </button>
                 </div>
             </form>

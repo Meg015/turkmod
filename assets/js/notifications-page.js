@@ -199,72 +199,41 @@
             });
         }
 
-        function syncPreferenceEffect(input) {
-            if (!input) {
-                return;
-            }
+        function syncPreferenceEffect(input, master, delivery) {
             var row = input.closest("[data-notification-effect-row]");
-            if (!row) {
-                return;
-            }
-            var effect = row.querySelector("[data-notification-effect]");
+            var effect = row && row.querySelector("[data-notification-effect]");
             if (!effect) {
                 return;
             }
-            var nextText = input.checked ? row.getAttribute("data-effect-on") : row.getAttribute("data-effect-off");
-            effect.textContent = nextText || "";
-            effect.classList.toggle("is-disabled", !input.checked);
-        }
 
-        function initPreferenceEffects() {
-            root.querySelectorAll("[data-notification-effect-row] input[type='checkbox']").forEach(function (input) {
-                syncPreferenceEffect(input);
-            });
+            var masterApplies = master && (master.name !== "notif_group_header" || input.name === "notif_browser_push");
+            var groupPaused = masterApplies && !master.checked;
+            var deliveryPaused = delivery && input !== delivery && !delivery.checked;
+            var paused = input.checked && (groupPaused || deliveryPaused);
+            var nextText = input.checked ? row.getAttribute("data-effect-on") : row.getAttribute("data-effect-off");
+            if (paused) {
+                nextText = groupPaused
+                    ? "Beklemede: Grup açıldığında bu tercih uygulanır."
+                    : "Beklemede: E-posta teslimi açıldığında bu tercih uygulanır.";
+            }
+            effect.textContent = nextText || "";
+            effect.classList.toggle("is-disabled", !input.checked || paused);
         }
 
         function initPreferenceGroups() {
             root.querySelectorAll("[data-notification-preference-group]").forEach(function (group) {
                 var master = group.querySelector("[data-notification-group-toggle]");
-                var items = Array.from(group.querySelectorAll("[data-notification-group-item]"));
-                if (!master || items.length === 0) {
-                    return;
-                }
+                var delivery = group.querySelector('input[name="notif_email_updates"]');
+                var items = group.querySelectorAll("[data-notification-group-item]");
 
-                function setGroupState(enabled) {
+                function syncEffects() {
                     items.forEach(function (input) {
-                        input.checked = enabled;
-                        syncPreferenceEffect(input);
+                        syncPreferenceEffect(input, master, delivery);
                     });
-                    master.checked = enabled;
-                    master.indeterminate = false;
-                    group.classList.toggle("is-group-disabled", !enabled);
                 }
 
-                function syncMasterFromItems() {
-                    var checkedCount = items.filter(function (input) {
-                        return input.checked;
-                    }).length;
-                    master.checked = checkedCount > 0;
-                    master.indeterminate = checkedCount > 0 && checkedCount < items.length;
-                    group.classList.toggle("is-group-disabled", checkedCount === 0);
-                }
-
-                master.addEventListener("change", function () {
-                    setGroupState(master.checked);
-                });
-
-                items.forEach(function (input) {
-                    input.addEventListener("change", function () {
-                        syncPreferenceEffect(input);
-                        syncMasterFromItems();
-                    });
-                });
-
-                if (!master.checked) {
-                    setGroupState(false);
-                    return;
-                }
-                syncMasterFromItems();
+                group.addEventListener("change", syncEffects);
+                syncEffects();
             });
         }
 
@@ -359,11 +328,15 @@
         function initPreferenceTabs() {
             var tabs = Array.from(root.querySelectorAll("[data-notification-settings-tab]"));
             var panels = Array.from(root.querySelectorAll("[data-notification-settings-panel]"));
+            var sectionInput = root.querySelector('.notification-settings input[name="section"]');
             if (tabs.length === 0 || panels.length === 0) {
                 return;
             }
 
             function activate(tabKey) {
+                if (sectionInput) {
+                    sectionInput.value = tabKey;
+                }
                 tabs.forEach(function (tab) {
                     var isActive = tab.getAttribute("data-notification-settings-tab") === tabKey;
                     tab.classList.toggle("is-active", isActive);
@@ -390,17 +363,14 @@
         }
 
         initPreferenceTabs();
-        initPreferenceEffects();
         initPreferenceGroups();
         initDesktopNotificationPermission();
+        if (boolAttr(rootAttribute("data-notifications-preferences-saved"))) {
+            window.publicTopbarRealtime?.notifyPreferencesChanged?.();
+        }
         refreshMessageToggles();
 
         root.addEventListener("change", function (event) {
-            var preferenceInput = event.target.closest("input[type='checkbox']");
-            if (preferenceInput && root.contains(preferenceInput) && preferenceInput.closest("[data-notification-effect-row]")) {
-                syncPreferenceEffect(preferenceInput);
-            }
-
             var selectAll = event.target.closest("[data-notif-select-all]");
             if (selectAll && root.contains(selectAll)) {
                 setNotificationSelection(selectAll.checked);
@@ -432,14 +402,13 @@
             }
 
             var notificationLink = event.target.closest("[data-notif-open]");
-            if (notificationLink) {
+            if (notificationLink && root.contains(notificationLink) && autoMarkOnOpen && !event.defaultPrevented
+                && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+                var unread = notificationLink.closest("[data-notif-item].is-unread");
+                if (!unread) return;
+
                 event.preventDefault();
                 var targetUrl = notificationLink.href;
-                if (!autoMarkOnOpen) {
-                    window.location.href = targetUrl;
-                    return;
-                }
-
                 postNotificationRead(notificationLink.getAttribute("data-id")).then(function (data) {
                     if (typeof window.updateNotificationBadge === "function") {
                         window.updateNotificationBadge(data && data.show_badge === false ? 0 : Number(data && data.unread_count || 0));
@@ -447,6 +416,8 @@
                     if (typeof data !== "undefined" && typeof data.messages_unread_count !== "undefined") {
                         updateTopbarMessageBadge(data.messages_unread_count);
                     }
+                }).catch(function () {
+                    // The notification destination still works if the read request fails.
                 }).finally(function () {
                     window.location.href = targetUrl;
                 });

@@ -22,7 +22,7 @@ html[data-theme="dark"] :is(.logs-page, .user-activity-page, .logs-subtabs, .log
     flex-wrap: wrap !important;
     gap: 4px !important;
     padding: 5px !important;
-    margin: 0 0 20px !important;
+    margin: 0 !important;
     min-height: 0 !important;
     height: auto !important;
     border: 1px solid var(--log-border) !important;
@@ -54,19 +54,16 @@ html[data-theme="dark"] :is(.logs-page, .user-activity-page, .logs-subtabs, .log
 }
 .admin-content .logs-subtabs .logs-subtab-link::after { display: none !important; }
 .logs-page-picker { display: none; }
-.admin-log-workspace-page .admin-content:has(> .logs-subtabs) { gap: 0 !important; }
-
-.admin-content .logs-page { display: block !important; }
-.admin-content .logs-page > .user-activity-page { gap: 0 !important; margin-top: 0 !important; }
-/* Page headings and their actions inherit page-heading.css unchanged. */
+.admin-content .logs-page > .user-activity-page { gap: var(--ui-admin-section-gap); margin-top: 0; }
+.admin-content .logs-page > .logs-context-note { margin-block: 0; }
 
 .admin-content .logs-summary.logs-stat-grid {
     display: grid !important;
     grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     grid-auto-rows: 1fr;
     align-items: stretch !important;
-    gap: 10px !important;
-    margin: 0 0 12px !important;
+    gap: var(--ui-admin-section-gap) !important;
+    margin: 0 !important;
 }
 .admin-content .logs-summary.logs-stat-grid > .logs-stat.admin-stat-card {
     min-width: 0 !important;
@@ -83,7 +80,7 @@ html[data-theme="dark"] :is(.logs-page, .user-activity-page, .logs-subtabs, .log
 
 .admin-content .logs-filter-toolbar {
     padding: 0 !important;
-    margin: 0 0 14px !important;
+    margin: 0 !important;
     overflow: visible !important;
 }
 .admin-content .logs-filter-toolbar .logs-toolbar-shell { display: block !important; min-width: 0 !important; padding: 10px 12px !important; }
@@ -121,7 +118,7 @@ html[data-theme="dark"] :is(.logs-page, .user-activity-page, .logs-subtabs, .log
 .admin-content .logs-list-card {
     padding: 0 !important;
     min-width: 0 !important;
-    margin: 0 0 18px !important;
+    margin: 0 !important;
     overflow: hidden !important;
 }
 .admin-content .logs-list-card > .logs-list-head { display: flex !important; align-items: center !important; justify-content: space-between !important; flex-wrap: wrap !important; gap: 10px !important; min-height: 62px !important; padding: 14px 18px !important; border: 0 !important; border-bottom: 1px solid var(--log-border) !important; border-radius: 0 !important; background: var(--log-surface) !important; }
@@ -213,10 +210,10 @@ html[data-theme="dark"] :is(.logs-page, .user-activity-page, .logs-subtabs, .log
     .logs-page, .user-activity-page { --log-control-height: 44px; }
     .admin-content .logs-summary.logs-stat-grid > .logs-stat.admin-stat-card { padding: 10px 12px !important; }
     .admin-content .logs-subtabs.logs-nav-enhanced { display: none !important; }
-    .logs-page-picker { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; }
+    .logs-page-picker { display: flex; align-items: center; gap: var(--ui-admin-section-gap); margin: 0; }
     .logs-page-picker > span { flex: 0 0 auto; color: var(--log-muted); font-size: .875rem; }
     .logs-page-picker > select { flex: 1 1 auto; width: 0; min-width: 0 !important; max-width: 100%; }
-    .admin-content .logs-summary.logs-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 8px !important; }
+    .admin-content .logs-summary.logs-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
     .log-filter-main { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
     .log-filter-search { grid-column: 1 / -1; }
     .log-filter-buttons { grid-column: auto; align-self: end; justify-content: flex-end; }

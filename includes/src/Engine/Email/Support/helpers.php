@@ -851,28 +851,7 @@ if (!function_exists('emailLogsClearAll')) {
             return 0;
         }
 
-        $count = (int) $pdo->query("SELECT COUNT(*) FROM email_logs")->fetchColumn();
-        if ($count <= 0) {
-            return 0;
-        }
-
-        try {
-            $driver = (string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        } catch (Throwable $e) {
-            $driver = '';
-        }
-
-        $pdo->exec("DELETE FROM email_logs");
-        try {
-            if ($driver === 'sqlite') {
-                $pdo->exec("DELETE FROM sqlite_sequence WHERE name = 'email_logs'");
-            } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
-                $pdo->exec("ALTER TABLE email_logs AUTO_INCREMENT = 1");
-            }
-        } catch (Throwable $ignored) {
-        }
-
-        return $count;
+        return (int) $pdo->exec('DELETE FROM email_logs');
     }
 }
 
@@ -1371,9 +1350,9 @@ function appSendMailSmtp(string $to, string $subject, string $body, array $confi
 
     $readResponse = static function ($socket): string {
         $response = '';
-        while (($line = fgets($socket, 512)) !== false) {
+        while (($line = fgets($socket, 513)) !== false) {
             $response .= $line;
-            if (strlen($line) < 4 || substr($line, 3, 1) === ' ') {
+            if (preg_match('/^\d{3}(?: [^\r\n]*)?\r?\n\z/', $line) === 1) {
                 break;
             }
         }
@@ -1395,6 +1374,7 @@ function appSendMailSmtp(string $to, string $subject, string $body, array $confi
         return true;
     };
 
+    $awaitingDeliveryResult = false;
     try {
         $prefix = ($enc === 'ssl') ? 'ssl://' : '';
         $socketWarning = '';
@@ -1522,18 +1502,26 @@ function appSendMailSmtp(string $to, string $subject, string $body, array $confi
         $message .= "\r\n";
         $message .= $mailBody . "\r\n.\r\n";
 
+        $awaitingDeliveryResult = true;
         fwrite($socket, $message);
         $dataResponse = $readResponse($socket);
         $dataResponseTrimmed = trim($dataResponse);
-        $dataResponseCode = preg_match('/^(\d{3})/', $dataResponseTrimmed, $matches) === 1 ? (int) $matches[1] : 0;
+        $dataResponseCode = preg_match('/(?:\A|\n)(\d{3})(?: [^\r\n]*)?\r?\n\z/', $dataResponse, $matches) === 1 ? (int) $matches[1] : 0;
 
-        fwrite($socket, "QUIT\r\n");
+        if ($dataResponseCode !== 0) {
+            try {
+                @fwrite($socket, "QUIT\r\n");
+            } catch (Throwable) {
+                // The server has already responded to DATA.
+            }
+        }
         fclose($socket);
 
         if ($dataResponseCode !== 250) {
             return $fail('SMTP message delivery failed' . ($dataResponseTrimmed !== '' ? ': ' . $dataResponseTrimmed : '.'), [
                 'smtp_code' => $dataResponseCode,
                 'smtp_response' => $dataResponseTrimmed,
+                'delivery_unconfirmed' => $dataResponseCode < 400 || $dataResponseCode > 599,
             ]);
         }
 
@@ -1561,6 +1549,7 @@ function appSendMailSmtp(string $to, string $subject, string $body, array $confi
             'from_address' => $fromAddr,
             'reply_to' => $replyTo,
             'error' => $e->getMessage(),
+            'delivery_unconfirmed' => $awaitingDeliveryResult,
             'exception_class' => get_class($e),
             'exception_file' => $e->getFile(),
             'exception_line' => $e->getLine(),

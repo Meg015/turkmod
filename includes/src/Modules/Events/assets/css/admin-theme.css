@@ -2,7 +2,7 @@
  * Dark Mode Theme System for Events Admin
  */
 
-:root {
+.ui-events-admin-page {
     /* Light Mode Colors */
     --admin-bg-primary: #ffffff;
     --admin-bg-secondary: #f8fafc;
@@ -23,7 +23,7 @@
     --admin-info: #06b6d4;
 }
 
-html[data-theme="dark"] {
+html[data-theme="dark"] .ui-events-admin-page {
     /* Dark Mode Colors */
     --admin-bg-primary: #0f172a;
     --admin-bg-secondary: #1e293b;
@@ -42,13 +42,6 @@ html[data-theme="dark"] {
     --admin-warning: #fbbf24;
     --admin-danger: #f87171;
     --admin-info: #22d3ee;
-}
-
-/* Base Styles */
-body {
-    background-color: var(--admin-bg-primary);
-    color: var(--admin-text-primary);
-    transition: background-color 0.3s ease, color 0.3s ease;
 }
 
 /* Admin Panel */
@@ -165,22 +158,6 @@ body {
     border-color: var(--admin-border);
 }
 
-/* Sidebar */
-.admin-sidebar {
-    background-color: var(--admin-bg-secondary);
-    border-color: var(--admin-border);
-}
-
-.admin-sidebar-item {
-    color: var(--admin-text-secondary);
-}
-
-.admin-sidebar-item:hover,
-.admin-sidebar-item.is-active {
-    background-color: var(--admin-bg-tertiary);
-    color: var(--admin-accent);
-}
-
 /* Tabs */
 .ui-events-tabbar {
     background-color: var(--admin-bg-tertiary);
@@ -236,41 +213,4 @@ pre {
     background-color: rgba(34, 211, 238, 0.1);
     border-color: var(--admin-info);
     color: var(--admin-info);
-}
-
-/* Scrollbar */
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: var(--admin-bg-secondary);
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--admin-border-strong);
-    border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--admin-text-tertiary);
-}
-
-/* Selection */
-::selection {
-    background-color: var(--admin-accent);
-    color: #ffffff;
-}
-
-/* Smooth Transitions */
-* {
-    transition: background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease;
-}
-
-/* Prefers Reduced Motion */
-@media (prefers-reduced-motion: reduce) {
-    * {
-        transition: none !important;
-    }
 }

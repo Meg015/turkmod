@@ -32,7 +32,7 @@ if (!$featureGate['enabled']) {
     require dirname(__DIR__, 5) . '/includes/public-footer.php';
     exit;
 }
-$overview = eventsUserOverview($pdo, $userId);
+$ready = eventsTablesReady($pdo);
 $wheelUsage = eventsWheelUsageState($pdo, $userId, $config);
 $rateLimit = (int)$wheelUsage['rate_limit'];
 $rateWindowMinutes = (int)$wheelUsage['rate_window_minutes'];
@@ -42,18 +42,21 @@ $rateWindowLabel = eventsFormatReadableDurationSeconds($rateWindowMinutes * 60, 
 $cooldownRemaining = (int)$wheelUsage['cooldown_remaining'];
 $cooldownLabel = eventsFormatReadableDurationSeconds($cooldownRemaining, 'Hazır');
 $rewards = [];
+$minimumPoints = max(0, (int)($config['wheel_min_points'] ?? 0));
+$pointBalance = $ready ? eventsGetPointBalance($pdo, $userId) : 0;
+$meetsPointMinimum = $pointBalance >= $minimumPoints;
 
-if ($pdo && eventsTablesReady($pdo)) {
+if ($ready) {
     try {
-        $stmt = $pdo->query("SELECT name, type, value, probability, remaining_quantity FROM events_wheel_rewards WHERE is_active = 1 ORDER BY display_order ASC, id ASC LIMIT 12");
-        $rewards = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $stmt = $pdo->query("SELECT * FROM events_wheel_rewards WHERE is_active = 1 ORDER BY display_order ASC, id ASC");
+        $rewards = eventsEligibleWheelRewards($stmt->fetchAll(PDO::FETCH_ASSOC), $pointBalance);
     } catch (Throwable $e) {
         eventsErrorLog($pdo, 'Wheel rewards could not be listed.', ['error' => $e->getMessage()], 'WARNING');
     }
 }
 
 $recentWinners = [];
-if ($pdo && eventsTablesReady($pdo)) {
+if ($ready) {
     $winnerNameExpr = (function_exists('usersColumnExists') && usersColumnExists($pdo, 'users', 'username'))
         ? "COALESCE(NULLIF(u.username, ''), CONCAT('user-', u.id))"
         : "CONCAT('user-', u.id)";
@@ -66,7 +69,7 @@ if ($pdo && eventsTablesReady($pdo)) {
 $wheelHistorySpins = [];
 $wheelHistoryTotalSpins = 0;
 $wheelHistoryTotalPages = 1;
-if ($pdo && eventsTablesReady($pdo)) {
+if ($ready) {
     try {
         $countStmt = $pdo->prepare("SELECT COUNT(*) FROM events_wheel_spins WHERE user_id = ?");
         $countStmt->execute([$userId]);
@@ -81,18 +84,21 @@ if ($pdo && eventsTablesReady($pdo)) {
             SELECT
                 ws.id,
                 ws.created_at,
-                wr.name AS reward_name,
-                wr.type AS reward_type,
-                wr.value AS reward_value,
+                COALESCE(ur.reward_name, wr.name) AS reward_name,
+                COALESCE(ur.reward_type, wr.type) AS reward_type,
+                ur.reward_value,
                 COALESCE(ur.status, 'pending') AS reward_status
             FROM events_wheel_spins ws
             JOIN events_wheel_rewards wr ON wr.id = ws.reward_id
-            LEFT JOIN events_user_rewards ur ON ur.id = ws.user_reward_id
+            LEFT JOIN events_user_rewards ur ON ur.id = ws.user_reward_id AND ur.user_id = ws.user_id
             WHERE ws.user_id = ?
             ORDER BY ws.created_at DESC
             LIMIT ? OFFSET ?
         ");
-        $stmt->execute([$userId, $historyPerPage, $historyOffset]);
+        $stmt->bindValue(1, $userId, PDO::PARAM_INT);
+        $stmt->bindValue(2, $historyPerPage, PDO::PARAM_INT);
+        $stmt->bindValue(3, $historyOffset, PDO::PARAM_INT);
+        $stmt->execute();
         $wheelHistorySpins = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
     } catch (Throwable $e) {
         eventsErrorLog($pdo, 'Wheel history preload failed.', ['error' => $e->getMessage()], 'WARNING');
@@ -164,7 +170,7 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
             <div class="ui-events-stat-card ui-events-stat-info ui-card">
                 <div class="ui-events-stat-icon"><i class="bi bi-calendar2-check"></i></div>
                 <div class="ui-events-stat-content ui-section">
-                    <div class="ui-events-stat-value"><?= e($remainingRateLabel) ?></div>
+                    <div class="ui-events-stat-value" data-ui-events-wheel-usage-rate-hero><?= e($remainingRateLabel) ?></div>
                     <div class="ui-events-stat-label">Kalan çark hakkı</div>
                 </div>
             </div>
@@ -192,8 +198,8 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
         </div>
     </section>
 
-    <?php if (!$overview['ready']): ?>
-        <div class="ui-events-empty ui-events-setup ui-empty">Cark ekrani hazir; veritabani semasi tamamlandiktan sonra odul havuzu kullanilabilir.</div>
+    <?php if (!$ready): ?>
+        <div class="ui-events-empty ui-events-setup ui-empty">Çark ödül havuzu henüz hazır değil.</div>
     <?php endif; ?>
 
     <div class="ui-events-tabs-shell ui-events-tabs-shell-tight ui-section" data-ui-events-tabs-root>
@@ -216,8 +222,10 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                         <div class="ui-events-panel-head ui-panel ui-panel__head">
                             <h2><i class="bi bi-disc"></i> Çark</h2>
                             <?php
-                            $wheelReadyBadgeClass = !empty($wheelUsage['can_spin_now']) ? 'ui-events-badge-available ui-events-badge-success' : 'ui-events-badge-warning';
-                            $wheelReadyBadgeText = $cooldownRemaining > 0 ? 'Bekleme' : (!empty($wheelUsage['can_spin_now']) ? 'Alınabilir' : 'Limit doldu');
+                            $spinUnavailable = !$ready || !$meetsPointMinimum || $rewards === [];
+                            $canSpinNow = !$spinUnavailable && !empty($wheelUsage['can_spin_now']);
+                            $wheelReadyBadgeClass = $canSpinNow ? 'ui-events-badge-available ui-events-badge-success' : 'ui-events-badge-warning';
+                            $wheelReadyBadgeText = $spinUnavailable ? 'Kullanılamıyor' : ($cooldownRemaining > 0 ? 'Bekleme' : ($canSpinNow ? 'Alınabilir' : 'Limit doldu'));
                             ?>
                             <span class="ui-events-badge <?= $wheelReadyBadgeClass ?>" data-ui-events-wheel-ready-badge><?= e($wheelReadyBadgeText) ?></span>
                         </div>
@@ -227,7 +235,7 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                     <div class="ui-events-wheel-border" aria-hidden="true"></div>
                                     <div class="ui-events-wheel-pointer" aria-hidden="true"></div>
                                     <?php if (count($rewards) > 0): ?>
-                                        <div class="ui-events-wheel" data-ui-events-wheel aria-hidden="true">
+                                        <div class="ui-events-wheel" data-ui-events-wheel>
                                             <div class="ui-events-wheel-inner" data-ui-events-wheel-inner data-ui-events-css-rendered="1" data-ui-events-wheel-instance="public-wheel" data-ui-events-slice-count="<?= $wheelSliceCount ?>" data-ui-events-deg-per-slice="<?= e((string)$wheelDegPerSlice) ?>" data-ui-events-offset-deg="<?= e((string)$wheelOffsetDeg) ?>">
                                                 <div class="ui-events-wheel-overlay" aria-hidden="true"></div>
 
@@ -241,7 +249,7 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                                     ?>
                                                     <div class="ui-events-wheel-separator" data-ui-events-wheel-separator data-ui-events-wheel-index="<?= $index ?>"></div>
 
-                                                    <div class="ui-events-wheel-text" data-ui-events-wheel-text data-ui-events-wheel-index="<?= $index ?>" data-ui-events-wheel-tooltip="<?= e($rewardName) ?>" aria-label="<?= e($rewardName) ?>" title="<?= e($rewardName) ?>"<?= $rewardNameNeedsTooltip ? ' tabindex="0"' : '' ?>>
+                                                    <div class="ui-events-wheel-text" data-ui-events-wheel-text data-ui-events-wheel-reward-id="<?= (int)$reward['id'] ?>" data-ui-events-wheel-index="<?= $index ?>" data-ui-events-wheel-tooltip="<?= e($rewardName) ?>" title="<?= e($rewardName) ?>"<?= $rewardNameNeedsTooltip ? ' tabindex="0" aria-label="' . e($rewardName) . '"' : '' ?>>
                                                         <span><?= e($rewardName) ?></span>
                                                     </div>
                                                 <?php endforeach; ?>
@@ -253,13 +261,16 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                         <div class="ui-events-wheel" data-ui-events-wheel aria-hidden="true"></div>
                                     <?php endif; ?>
                                 </div>
-                                <div class="ui-events-result" data-ui-events-result data-ui-events-result-card><?= $rewards === [] ? 'Admin panelinden aktif ödül eklenince çark açılır.' : 'Hazırsan çevirebilirsin.' ?></div>
+                                <div class="ui-events-result" data-ui-events-result data-ui-events-result-card role="status"><?=
+                                    !$meetsPointMinimum ? 'Çarkı çevirmek için en az ' . $minimumPoints . ' etkinlik puanı gerekir.'
+                                        : ($rewards === [] ? 'Şu anda uygun çark ödülü bulunmuyor.' : 'Hazırsan çevirebilirsin.')
+                                ?></div>
                                 <div
                                     class="ui-events-wheel-usage"
                                     data-ui-events-wheel-usage
-                                    data-ui-events-limit-blocked="<?= !empty($wheelUsage['limit_blocked']) ? '1' : '0' ?>"
+                                    data-ui-events-limit-blocked="<?= $spinUnavailable || !empty($wheelUsage['limit_blocked']) ? '1' : '0' ?>"
                                     data-ui-events-cooldown-until="<?= !empty($wheelUsage['next_spin_at_epoch']) ? ((int)$wheelUsage['next_spin_at_epoch'] * 1000) : '' ?>"
-                                    data-ui-events-can-spin-now="<?= !empty($wheelUsage['can_spin_now']) ? '1' : '0' ?>"
+                                    data-ui-events-can-spin-now="<?= $canSpinNow ? '1' : '0' ?>"
                                 >
                                     <span><i class="bi bi-calendar2-check"></i> Kalan hak <strong data-ui-events-wheel-usage-daily><?= e($remainingRateLabel) ?></strong></span>
                                     <span><i class="bi bi-hourglass-split"></i> Süre <strong><?= e($rateWindowLabel) ?></strong></span>
@@ -268,18 +279,15 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                 <div class="ui-events-wheel-action">
                                     <?php
                                     $extraSpinCost = (int)($config['wheel_extra_spin_cost'] ?? 0);
-                                    $canSpinForFree = !empty($wheelUsage['can_spin_free']);
                                     $canSpinForPoints = !empty($wheelUsage['can_spin_with_extra']);
-                                    $disableSpin = (!$overview['ready'] || $rewards === [] || empty($wheelUsage['can_spin_now']));
-                                    $buttonLabel = $canSpinForPoints ? "{$extraSpinCost} Puanla Çevir" : "Çevir";
-                                    $buttonLabel = $cooldownRemaining > 0 ? 'Bekle' : ($canSpinForPoints ? "{$extraSpinCost} Puanla Çevir" : "Çevir");
                                     $buttonLabel = $cooldownRemaining > 0 ? 'Bekle' : (!empty($wheelUsage['can_spin_with_bonus']) ? 'Bonus Hakla Çevir' : ($canSpinForPoints ? "{$extraSpinCost} Puanla Çevir" : "Çevir"));
                                     ?>
                                     <button
                                         class="ui-events-wheel-spin-btn"
                                         type="button"
                                         data-ui-events-spin
-                                        <?= $disableSpin ? 'disabled' : '' ?>
+                                        <?= $spinUnavailable ? 'data-ui-events-spin-unavailable' : '' ?>
+                                        <?= $canSpinNow ? '' : 'disabled' ?>
                                         aria-label="<?= e($buttonLabel) ?>"
                                     >
                                         <span class="ui-events-wheel-spin-btn-icon">
@@ -299,14 +307,16 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                         </div>
                         <div class="ui-events-panel-body ui-panel__body ui-panel">
                             <?php if ($rewards === []): ?>
-                                <?= eventsRenderPublicEmptyState('bi-gift', 'Aktif çark ödülü yok', 'Admin panelinden çark ödülü eklendiğinde dilimler burada görünecek.') ?>
+                                <?= eventsRenderPublicEmptyState('bi-gift', 'Uygun çark ödülü yok', 'Stok ve puan koşullarını karşılayan ödüller burada görünür.') ?>
                             <?php else: ?>
                                 <div class="ui-events-list">
                                     <?php foreach ($rewards as $reward): ?>
                                         <div class="ui-events-list-item ui-card">
                                             <div class="ui-events-list-main">
                                                 <span class="ui-events-list-title"><?= e((string)$reward['name']) ?></span>
-                                                <span class="ui-events-list-meta"><?= e((string)$reward['type']) ?> · Değer: <?= e((string)$reward['value']) ?></span>
+                                                <span class="ui-events-list-meta">
+                                                    <?= e(eventsRewardTypeLabels()[$reward['type']]) ?><?php if ($reward['type'] === 'points'): ?> · <?= (int)$reward['value'] ?> puan<?php endif; ?>
+                                                </span>
                                             </div>
                                             <?php
                                             $weight = (float)$reward['probability'];
@@ -361,7 +371,8 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                             <div class="ui-events-list-main">
                                                 <span class="ui-events-list-title"><?= e((string)$spin['reward_name']) ?></span>
                                                 <span class="ui-events-list-meta">
-                                                    <?= e((string)$spin['reward_type']) ?> · Değer: <?= e((string)$spin['reward_value']) ?> ·
+                                                    <?= e(eventsRewardTypeLabels()[$spin['reward_type']]) ?> ·
+                                                    <?php if (isset($spin['reward_value']) && $spin['reward_value'] !== ''): ?>Değer: <?= e((string)$spin['reward_value']) ?> ·<?php endif; ?>
                                                     <?= e(eventsFormatDateTime((string)$spin['created_at'])) ?>
                                                 </span>
                                             </div>
@@ -391,13 +402,5 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
     </div>
 </div>
 
-<?php
-$eventsRuntimeSettings = array_merge([
-    'pollingInterval' => max(5, (int)($config['frontend_toast_polling_interval'] ?? 15)) * 1000,
-    'animationsEnabled' => !isset($config['frontend_animations_enabled']) || $config['frontend_animations_enabled'] === 'true',
-    'soundsEnabled' => !isset($config['frontend_sounds_enabled']) || $config['frontend_sounds_enabled'] === 'true',
-], $wheelFrontendSettings);
-?>
-<script type="application/json" id="eventsRuntimeSettings"><?= json_encode($eventsRuntimeSettings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-<script src="<?= eventsGetAssetUrl('/events/assets/js/events.js', 'js') ?>" defer></script>
+<?php require __DIR__ . '/_runtime.php'; ?>
 <?php require dirname(__DIR__, 5) . '/includes/public-footer.php'; ?>

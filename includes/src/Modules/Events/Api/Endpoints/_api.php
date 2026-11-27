@@ -59,7 +59,7 @@ function eventsApiEnsureReady(?PDO $pdo, ?string $feature = null): void
         sendError('events_schema_missing', 'Etkinlik tablolari hazir degil. database/schema.sql kurulumu tamamlanmali.', 503);
     }
     
-    $config = eventsGetConfig($pdo, true);
+    $config = eventsGetConfig($pdo);
 
     if ($feature !== null) {
         $gate = eventsFeatureGate($config, $feature);

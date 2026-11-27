@@ -49019,8 +49019,7 @@ html[data-theme="dark"] .topic-info-label i {
     height: 24px;
 }
 
-.topic-list-fallback-image,
-.is-fallback-image {
+.topic-list-fallback-image {
     object-fit: contain !important;
     padding: 1rem;
     background: color-mix(in srgb, var(--surface, #fff) 88%, var(--primary, #2563eb) 5%);

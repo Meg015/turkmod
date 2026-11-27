@@ -21,14 +21,22 @@ $orderExpr = match ($sortBy) {
 };
 
 $stmt = $pdo->query("SELECT u.id AS user_id, u.username AS username,
-        COUNT(DISTINCT s.id) AS total_spins,
-        COUNT(DISTINCT ur.id) AS total_wins,
-        SUM(CASE WHEN ur.reward_type = 'points' THEN CAST(ur.reward_value AS UNSIGNED) ELSE 0 END) AS total_points
+        COALESCE(spins.total_spins, 0) AS total_spins,
+        COALESCE(rewards.total_wins, 0) AS total_wins,
+        COALESCE(rewards.total_points, 0) AS total_points
     FROM users u
-    LEFT JOIN events_wheel_spins s ON s.user_id = u.id
-    LEFT JOIN events_user_rewards ur ON ur.user_id = u.id
+    LEFT JOIN (
+        SELECT user_id, COUNT(*) AS total_spins
+        FROM events_wheel_spins
+        GROUP BY user_id
+    ) spins ON spins.user_id = u.id
+    LEFT JOIN (
+        SELECT user_id, COUNT(*) AS total_wins,
+            SUM(CASE WHEN reward_type = 'points' THEN CAST(reward_value AS UNSIGNED) ELSE 0 END) AS total_points
+        FROM events_user_rewards
+        GROUP BY user_id
+    ) rewards ON rewards.user_id = u.id
     WHERE u.deleted_at IS NULL
-    GROUP BY u.id, u.username
     ORDER BY {$orderExpr}, u.id ASC
     LIMIT 50");
 

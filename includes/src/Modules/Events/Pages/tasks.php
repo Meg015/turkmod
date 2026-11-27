@@ -133,6 +133,8 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                 $claimed = !empty($task['is_claimed']);
                                 $badgeClass = $claimed ? 'ui-events-badge-muted' : ($completed ? 'ui-events-badge-available ui-events-badge-success' : 'ui-events-badge-warning');
                                 $badgeText = $claimed ? 'Teslim edildi' : ($completed ? 'Alınabilir' : 'Bekliyor');
+                                $requirements = $task['requirements'] ?? [];
+                                $detailsId = 'events-task-details-' . (int)$task['id'];
                                 ?>
                                 <article class="ui-events-task-card ui-card" data-ui-events-task-accordion>
                                     <div class="ui-events-task-top" data-ui-events-task-accordion-trigger>
@@ -144,19 +146,29 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                         </div>
                                         <div class="ui-events-task-header-right">
                                             <span class="ui-events-badge <?= $badgeClass ?>"><?= e($badgeText) ?></span>
-                                            <button class="ui-events-task-toggle-btn" type="button" aria-expanded="false" aria-label="Detayları göster/gizle">
+                                            <button class="ui-events-task-toggle-btn" type="button" aria-expanded="false" aria-controls="<?= e($detailsId) ?>" aria-label="<?= e((string)$task['title'] . ' detayları') ?>">
                                                 <i class="bi bi-chevron-down"></i>
                                             </button>
                                         </div>
                                     </div>
-                                    <div class="ui-events-task-details-body">
-                                        <div class="ui-events-task-progress" aria-label="Görev ilerlemesi">
+                                    <div class="ui-events-task-details-body" id="<?= e($detailsId) ?>">
+                                        <div class="ui-events-task-progress" role="progressbar" aria-label="Görev ilerlemesi" aria-valuenow="<?= (int)$task['progress_percent'] ?>" aria-valuemin="0" aria-valuemax="100">
                                             <span class="ui-events-progress-fill" data-ui-events-progress="<?= (int)$task['progress_percent'] ?>"></span>
                                         </div>
                                         <div class="ui-events-task-meta">
-                                            <span><?= (int)$task['progress_count'] ?> / <?= (int)$task['target_count'] ?> · <?= e((string)$task['activity_label']) ?></span>
+                                            <span><?= (int)$task['progress_count'] ?> / <?= (int)$task['target_count'] ?><?php if (count($requirements) <= 1): ?> · <?= e((string)$task['activity_label']) ?><?php endif; ?></span>
                                             <strong><?= e((string)$task['reward_label']) ?></strong>
                                         </div>
+                                        <?php if (count($requirements) > 1): ?>
+                                            <ul class="ui-events-task-requirements">
+                                                <?php foreach ($requirements as $requirement): ?>
+                                                    <li>
+                                                        <span><?= e((string)$requirement['activity_label']) ?></span>
+                                                        <strong><?= (int)$requirement['progress_count'] ?> / <?= (int)$requirement['target_count'] ?></strong>
+                                                    </li>
+                                                <?php endforeach; ?>
+                                            </ul>
+                                        <?php endif; ?>
                                         <?php if ($completed && !$claimed): ?>
                                             <button class="ui-events-btn ui-events-btn-primary ui-events-task-claim" type="button" data-ui-events-task-claim="<?= (int)$task['id'] ?>" data-ui-events-period="<?= e((string)$task['period_key']) ?>">
                                                 <i class="bi bi-gift"></i> Ödülü al
@@ -173,10 +185,5 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
     </section>
 </div>
 
-<script type="application/json" id="eventsRuntimeSettings"><?= json_encode([
-    'pollingInterval' => max(5, (int)($config['frontend_toast_polling_interval'] ?? 15)) * 1000,
-    'animationsEnabled' => !isset($config['frontend_animations_enabled']) || $config['frontend_animations_enabled'] === 'true',
-    'soundsEnabled' => !isset($config['frontend_sounds_enabled']) || $config['frontend_sounds_enabled'] === 'true',
-], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-<script src="<?= eventsGetAssetUrl('/events/assets/js/events.js', 'js') ?>" defer></script>
+<?php require __DIR__ . '/_runtime.php'; ?>
 <?php require dirname(__DIR__, 5) . '/includes/public-footer.php'; ?>

@@ -640,18 +640,7 @@ if (!function_exists('userActivityClear')) {
             $scope = trim($scope);
 
             if ($scope === 'all') {
-                $count = (int) $pdo->query('SELECT COUNT(*) FROM user_activity_events')->fetchColumn();
-                $pdo->exec('DELETE FROM user_activity_events');
-                try {
-                    $driver = strtolower((string) $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-                    if ($driver === 'sqlite') {
-                        $pdo->exec("DELETE FROM sqlite_sequence WHERE name = 'user_activity_events'");
-                    } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
-                        $pdo->exec('ALTER TABLE user_activity_events AUTO_INCREMENT = 1');
-                    }
-                } catch (Throwable $ignored) {
-                }
-                return $count;
+                return (int) $pdo->exec('DELETE FROM user_activity_events');
             }
 
             $where = [];

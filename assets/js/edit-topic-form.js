@@ -20,7 +20,7 @@
         4: 'Galeri ve Video',
         5: 'Yapımcı / Sürüm',
         6: 'İndirme Kaynakları',
-        7: 'Kontrol ve Onay'
+        7: form.querySelector('[data-step-target="7"] strong')?.textContent.trim() || 'Son Kontrol'
     };
     let current = 1;
     let navigating = false;
@@ -333,7 +333,7 @@
             }
 
             form.dataset.submitted = '1';
-            window.showToast(payload.message || 'Değişiklikler onaya gönderildi.', 'success');
+            window.showToast(payload.message || 'Değişiklikler kaydedildi.', 'success');
             if (submitButton) {
                 submitButton.classList.remove('is-submitting');
                 submitButton.classList.add('is-submitted');

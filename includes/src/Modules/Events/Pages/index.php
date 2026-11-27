@@ -14,12 +14,8 @@ $userId = (int)($_SESSION['_auth_user_id'] ?? 0);
 $config = eventsGetConfig($pdo);
 
 $activeEventsTab = $_GET['tab'] ?? 'overview';
-if (!in_array($activeEventsTab, ['overview', 'points'])) {
+if (!in_array($activeEventsTab, ['overview', 'points'], true)) {
     $activeEventsTab = 'overview';
-}
-
-if ($userId > 0 && $pdo instanceof PDO) {
-    eventsProcessLoginStreak($pdo, $userId, $config);
 }
 
 $userProfile = [];
@@ -47,6 +43,10 @@ if (!$featureGate['enabled']) {
     require dirname(__DIR__, 5) . '/includes/public-footer.php';
     exit;
 }
+if ($userId > 0 && $pdo instanceof PDO) {
+    eventsProcessLoginStreak($pdo, $userId, $config);
+}
+
 $overview = eventsUserOverview($pdo, $userId);
 $wheelUsage = eventsWheelUsageState($pdo, $userId, $config);
 $remainingWheelSpins = eventsLimitLabel($wheelUsage['remaining_rate'] ?? null);
@@ -55,7 +55,38 @@ $emptyTaskGroups = ['daily' => [], 'weekly' => [], 'monthly' => [], 'achievement
 $tasksReady = $pdo instanceof PDO && eventsTasksTablesReady($pdo);
 $taskData = $tasksReady ? eventsGetUserTasks($pdo, $userId) : ['balance' => 0, 'groups' => $emptyTaskGroups, 'history' => []];
 $taskGroups = array_replace($emptyTaskGroups, is_array($taskData['groups'] ?? null) ? $taskData['groups'] : []);
-$pointHistory = is_array($taskData['history'] ?? null) ? $taskData['history'] : [];
+$pointsHistorySelected = ($_GET['section'] ?? '') === 'points-history';
+$historyFilters = [
+    'all' => ['Tümü', ''],
+    'today' => ['Bugün', ' AND created_at >= CURDATE() AND created_at < CURDATE() + INTERVAL 1 DAY'],
+    'week' => ['Bu Hafta', ' AND created_at >= CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY
+        AND created_at < CURDATE() - INTERVAL WEEKDAY(CURDATE()) DAY + INTERVAL 7 DAY'],
+    'month' => ['Bu Ay', ' AND created_at >= CURDATE() - INTERVAL (DAYOFMONTH(CURDATE()) - 1) DAY
+        AND created_at < LAST_DAY(CURDATE()) + INTERVAL 1 DAY'],
+];
+$historyFilter = $_GET['range'] ?? 'all';
+if (!is_string($historyFilter) || !isset($historyFilters[$historyFilter])) {
+    $historyFilter = 'all';
+}
+$historyPage = 1;
+$totalHistoryPages = 1;
+$pointHistory = [];
+if ($activeEventsTab === 'points' && $tasksReady) {
+    $historyCondition = ' WHERE user_id = ?' . $historyFilters[$historyFilter][1];
+    $count = $pdo->prepare('SELECT COUNT(*) FROM events_point_ledger' . $historyCondition);
+    $count->execute([$userId]);
+    $historyWindow = eventsResolvePaginationWindow((int)($_GET['p'] ?? 1), (int)$count->fetchColumn(), 10);
+    $historyPage = $historyWindow['page'];
+    $totalHistoryPages = $historyWindow['total_pages'];
+
+    $historyStmt = $pdo->prepare('SELECT activity_type, points_delta, created_at FROM events_point_ledger'
+        . $historyCondition . ' ORDER BY id DESC LIMIT ? OFFSET ?');
+    $historyStmt->bindValue(1, $userId, PDO::PARAM_INT);
+    $historyStmt->bindValue(2, $historyWindow['per_page'], PDO::PARAM_INT);
+    $historyStmt->bindValue(3, $historyWindow['offset'], PDO::PARAM_INT);
+    $historyStmt->execute();
+    $pointHistory = $historyStmt->fetchAll(PDO::FETCH_ASSOC);
+}
 $taskTypeLabels = eventsAllowedTaskTypes();
 $activityLabels = eventsAllowedActivityTypes();
 $activityLabel = static function (string $activityType) use ($activityLabels): string {
@@ -99,7 +130,7 @@ usort($highlightTasks, static function (array $left, array $right): int {
 $highlightTasks = array_slice($highlightTasks, 0, 4);
 
 $activityRules = [];
-if ($tasksReady) {
+if ($activeEventsTab === 'points' && $tasksReady) {
     try {
         $activityRules = $pdo->query("SELECT * FROM events_activity_rules
             WHERE is_active = 1
@@ -274,17 +305,17 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
 
                 <section class="ui-events-panel ui-events-tabs-shell ui-events-tabs-surface-flat ui-section ui-panel" data-ui-events-tabs-root>
                     <div class="ui-events-tabbar ui-events-tabbar-spaced" role="tablist" aria-label="Puan bölümleri">
-                        <button class="ui-events-tab-button is-active" id="ui-events-tab-ways-button" type="button" role="tab" aria-selected="true" aria-controls="ui-events-tab-ways" data-ui-events-tab="ways">
+                        <button class="ui-events-tab-button<?= $pointsHistorySelected ? '' : ' is-active' ?>" id="ui-events-tab-ways-button" type="button" role="tab" aria-selected="<?= $pointsHistorySelected ? 'false' : 'true' ?>" aria-controls="ui-events-tab-ways" data-ui-events-tab="ways">
                             <i class="bi bi-list-check"></i><span>Puan Kazanma Yolları</span>
                         </button>
-                        <button class="ui-events-tab-button" id="ui-events-tab-points-history-button" type="button" role="tab" aria-selected="false" aria-controls="ui-events-tab-points-history" data-ui-events-tab="points-history">
+                        <button class="ui-events-tab-button<?= $pointsHistorySelected ? ' is-active' : '' ?>" id="ui-events-tab-points-history-button" type="button" role="tab" aria-selected="<?= $pointsHistorySelected ? 'true' : 'false' ?>" aria-controls="ui-events-tab-points-history" data-ui-events-tab="points-history">
                             <i class="bi bi-clock-history"></i><span>Puan Hareketleri</span>
                         </button>
                     </div>
 
                     <div class="ui-events-panel-body ui-events-tabs-body ui-events-tabs-body-flush ui-panel__body ui-panel">
                         <!-- Puan Kazanma Yolları -->
-                        <div class="ui-events-tab-panel is-active ui-panel" id="ui-events-tab-ways" role="tabpanel" aria-labelledby="ui-events-tab-ways-button" data-ui-events-tab-panel="ways">
+                        <div class="ui-events-tab-panel ui-panel<?= $pointsHistorySelected ? '' : ' is-active' ?>" id="ui-events-tab-ways" role="tabpanel" aria-labelledby="ui-events-tab-ways-button" data-ui-events-tab-panel="ways"<?= $pointsHistorySelected ? ' hidden' : '' ?>>
                             <div class="ui-events-grid ui-events-grid-compact ui-grid">
                                 <div class="ui-events-tab-section ui-events-col-12 ui-section">
                                     <div class="ui-events-section-head ui-panel__head">
@@ -310,35 +341,28 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                         </div>
 
                         <!-- Puan Hareketleri -->
-                        <div class="ui-events-tab-panel ui-panel" id="ui-events-tab-points-history" role="tabpanel" aria-labelledby="ui-events-tab-points-history-button" data-ui-events-tab-panel="points-history" hidden>
+                        <div class="ui-events-tab-panel ui-panel<?= $pointsHistorySelected ? ' is-active' : '' ?>" id="ui-events-tab-points-history" role="tabpanel" aria-labelledby="ui-events-tab-points-history-button" data-ui-events-tab-panel="points-history"<?= $pointsHistorySelected ? '' : ' hidden' ?>>
                             <div class="ui-events-grid ui-events-grid-compact ui-grid">
                                 <div class="ui-events-tab-section ui-events-col-12 ui-section">
                                     <div class="ui-events-section-head ui-panel__head">
                                         <h2><i class="bi bi-clock-history" aria-label="Puan geçmişi"></i> Puan geçmişi</h2>
                                         <div class="ui-events-history-filters" role="group" aria-label="Puan geçmişi filtreleri">
-                                            <button class="ui-events-filter-btn is-active" data-filter="all" aria-label="Tüm puan hareketlerini göster">Tümü</button>
-                                            <button class="ui-events-filter-btn" data-filter="today" aria-label="Bugünün puan hareketlerini göster">Bugün</button>
-                                            <button class="ui-events-filter-btn" data-filter="week" aria-label="Bu haftanın puan hareketlerini göster">Bu Hafta</button>
-                                            <button class="ui-events-filter-btn" data-filter="month" aria-label="Bu ayın puan hareketlerini göster">Bu Ay</button>
+                                            <?php foreach ($historyFilters as $filterKey => [$filterLabel]): ?>
+                                                <a class="ui-events-filter-btn<?= $filterKey === $historyFilter ? ' is-active' : '' ?>" href="?tab=points&amp;section=points-history&amp;range=<?= e($filterKey) ?>"<?= $filterKey === $historyFilter ? ' aria-current="true"' : '' ?>><?= e($filterLabel) ?></a>
+                                            <?php endforeach; ?>
                                         </div>
                                     </div>
                                     <?php if ($pointHistory === []): ?>
-                                        <?= eventsRenderPublicEmptyState('bi-clock-history', 'Henüz puan hareketi yok', 'Etkinliklere katıldığında ve görevleri tamamladığında puan hareketleri burada görünecek.') ?>
+                                        <?= $historyFilter === 'all'
+                                            ? eventsRenderPublicEmptyState('bi-clock-history', 'Henüz puan hareketi yok', 'Etkinliklere katıldığında ve görevleri tamamladığında puan hareketleri burada görünecek.')
+                                            : eventsRenderPublicEmptyState('bi-clock-history', 'Bu dönemde puan hareketi yok', 'Puan geçmişini görmek için başka bir dönem seçebilirsin.') ?>
                                     <?php else: ?>
-                                        <?php
-                                        $historyPage = max(1, (int)($_GET['p'] ?? 1));
-                                        $historyPerPage = 10;
-                                        $totalHistory = count($pointHistory);
-                                        $totalHistoryPages = max(1, (int)ceil($totalHistory / $historyPerPage));
-                                        if ($historyPage > $totalHistoryPages && $totalHistoryPages > 0) { $historyPage = $totalHistoryPages; }
-                                        $paginatedHistory = array_slice($pointHistory, ($historyPage - 1) * $historyPerPage, $historyPerPage);
-                                        ?>
                                         <div class="ui-events-list" id="ui-events-history-list">
-                                            <?php foreach ($paginatedHistory as $row): ?>
+                                            <?php foreach ($pointHistory as $row): ?>
                                                 <?php
                                                 $delta = (int)($row['points_delta'] ?? 0);
                                                 ?>
-                                                <div class="ui-events-list-item ui-card" data-history-date="<?= e((string)$row['created_at']) ?>">
+                                                <div class="ui-events-list-item ui-card">
                                                     <div class="ui-events-list-main">
                                                         <span class="ui-events-list-title"><?= e($activityLabel((string)($row['activity_type'] ?? ''))) ?></span>
                                                         <span class="ui-events-list-meta"><?= e(eventsFormatDateTime((string)$row['created_at'])) ?></span>
@@ -348,7 +372,7 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                             <?php endforeach; ?>
                                         </div>
                                         <?php if ($totalHistoryPages > 1): ?>
-                                            <?= eventsRenderPagination($historyPage, $totalHistoryPages, '', ['tab' => 'points'], 'p', 'Puan gecmisi sayfalama') ?>
+                                            <?= eventsRenderPagination($historyPage, $totalHistoryPages, '', ['tab' => 'points', 'section' => 'points-history', 'range' => $historyFilter], 'p', 'Puan geçmişi sayfalama') ?>
                                         <?php endif; ?>
                                     <?php endif; ?>
                                 </div>
@@ -363,10 +387,5 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
     </section>
 </div>
 
-<script type="application/json" id="eventsRuntimeSettings"><?= json_encode([
-    'pollingInterval' => max(5, (int)($config['frontend_toast_polling_interval'] ?? 15)) * 1000,
-    'animationsEnabled' => !isset($config['frontend_animations_enabled']) || $config['frontend_animations_enabled'] === 'true',
-    'soundsEnabled' => !isset($config['frontend_sounds_enabled']) || $config['frontend_sounds_enabled'] === 'true',
-], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-<script src="<?= eventsGetAssetUrl('/events/assets/js/events.js', 'js') ?>" defer></script>
+<?php require __DIR__ . '/_runtime.php'; ?>
 <?php require dirname(__DIR__, 5) . '/includes/public-footer.php'; ?>

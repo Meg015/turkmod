@@ -1,3 +1,19 @@
+html[data-public-theme="turkmod"] body.site-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+html[data-public-theme="turkmod"] body.site-body > .site-main {
+  flex: 1 0 auto;
+}
+
+/* The main margin already provides the footer gap in the flex layout. */
+html[data-public-theme="turkmod"] body.site-body > .site-footer {
+  margin-block-start: 0;
+}
+
 /* Public shell grid stabilization for pages with both sidebars enabled. */
 @media (min-width: 1200px) {
   html[data-public-theme="turkmod"] body.has-left-sidebar.has-right-sidebar .grid:not(.grid--focus) {

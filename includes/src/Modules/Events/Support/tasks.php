@@ -282,21 +282,27 @@ if (!function_exists('eventsTaskRequirementComplete')) {
 if (!function_exists('eventsTasksTablesReady')) {
     function eventsTasksTablesReady(?PDO $pdo): bool
     {
-        if (!$pdo || !eventsTablesReady($pdo)) {
+        if (!$pdo) {
             return false;
         }
 
+        static $ready = null;
+        $ready ??= new WeakMap();
+        if (isset($ready[$pdo])) {
+            return true;
+        }
+
         try {
-            foreach (['events_activity_rules', 'events_point_ledger', 'events_tasks', 'events_task_requirements', 'events_user_task_progress', 'events_task_claims', 'events_user_bonus_spins'] as $table) {
-                $stmt = $pdo->query("SHOW TABLES LIKE " . $pdo->quote($table));
-                if (!$stmt || $stmt->rowCount() < 1) {
-                    return false;
-                }
-            }
-            eventsEnsureGroupScopeSchema($pdo);
-            if (!eventsColumnExists($pdo, 'events_tasks', 'group_id') || !eventsColumnExists($pdo, 'events_activity_rules', 'required_group_id')) {
+            $stmt = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (
+                    'events_config', 'events_activity_rules', 'events_point_ledger', 'events_tasks',
+                    'events_task_requirements', 'events_user_task_progress', 'events_task_claims', 'events_user_bonus_spins'
+                )");
+            if ((int)$stmt->fetchColumn() !== 8) {
                 return false;
             }
+            eventsEnsureGroupScopeSchema($pdo);
+            $ready[$pdo] = true;
             return true;
         } catch (Throwable $e) {
             return false;
@@ -355,7 +361,7 @@ if (!function_exists('eventsSeedDefaultActivityRules')) {
         $stmt = $pdo->prepare("INSERT INTO events_activity_rules
             (activity_type, label, points, daily_limit, min_length, allow_self_subject, is_active, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, 1, NOW(), NOW())
-            ON DUPLICATE KEY UPDATE label = VALUES(label), updated_at = updated_at");
+            ON DUPLICATE KEY UPDATE id = id");
         foreach ($defaults as $rule) {
             $stmt->execute($rule);
         }
@@ -377,9 +383,10 @@ if (!function_exists('eventsNormalizeActivityRuleInput')) {
 
         $requiredGroupId = (int)($input['required_group_id'] ?? 0);
 
+        $label = trim((string)($input['label'] ?? ''));
         return [
             'activity_type' => $activityType,
-            'label' => trim((string)($input['label'] ?? eventsAllowedActivityTypes()[$activityType])),
+            'label' => mb_substr($label !== '' ? $label : eventsAllowedActivityTypes()[$activityType], 0, 191),
             'points' => max(0, min(100000, (int)($input['points'] ?? 0))),
             'daily_limit' => max(0, min(500, (int)($input['daily_limit'] ?? 0))),
             'weekly_limit' => max(0, min(500, (int)($input['weekly_limit'] ?? 0))),
@@ -864,7 +871,7 @@ if (!function_exists('eventsTaskFullyCompleted')) {
     function eventsTaskFullyCompleted(PDO $pdo, int $userId, int $taskId, string $periodKey): bool
     {
         $stmt = $pdo->prepare("SELECT COUNT(*) AS total,
-                SUM(CASE WHEN COALESCE(p.progress_count, 0) >= r.target_count THEN 1 ELSE 0 END) AS complete_count
+                SUM(CASE WHEN COALESCE(p.progress_count, 0) >= GREATEST(1, r.target_count) THEN 1 ELSE 0 END) AS complete_count
             FROM events_task_requirements r
             LEFT JOIN events_user_task_progress p
                 ON p.requirement_id = r.id AND p.user_id = ? AND p.task_id = r.task_id AND p.period_key = ?
@@ -903,49 +910,88 @@ if (!function_exists('eventsGetUserTasks')) {
 
         $scope = eventsUserScope($pdo, $userId);
         $balance = eventsGetPointBalance($pdo, $userId);
-        $stmt = $pdo->query("SELECT t.*, r.id AS requirement_id, r.activity_type, r.target_count
-            FROM events_tasks t
+        $now = (new DateTimeImmutable($now ?? 'now'))->format('Y-m-d H:i:s');
+        $stmt = $pdo->prepare("SELECT t.*, r.activity_type, r.target_count,
+                COALESCE(p.progress_count, 0) AS progress_count, c.id AS claim_id
+            FROM (
+                SELECT tasks.*, CASE tasks.task_type
+                    WHEN 'daily' THEN :daily_key
+                    WHEN 'weekly' THEN :weekly_key
+                    WHEN 'monthly' THEN :monthly_key
+                    ELSE 'all'
+                END AS period_key
+                FROM events_tasks tasks
+                WHERE tasks.is_active = 1
+                  AND (tasks.starts_at IS NULL OR tasks.starts_at <= :starts_at)
+                  AND (tasks.ends_at IS NULL OR tasks.ends_at >= :ends_at)
+            ) t
             JOIN events_task_requirements r ON r.task_id = t.id
-            WHERE t.is_active = 1
-              AND (t.starts_at IS NULL OR t.starts_at <= NOW())
-              AND (t.ends_at IS NULL OR t.ends_at >= NOW())
-            ORDER BY t.display_order ASC, t.id ASC");
-        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            LEFT JOIN events_user_task_progress p
+                ON p.user_id = :progress_user AND p.task_id = t.id AND p.requirement_id = r.id AND p.period_key = t.period_key
+            LEFT JOIN events_task_claims c
+                ON c.user_id = :claim_user AND c.task_id = t.id AND c.period_key = t.period_key
+            ORDER BY t.display_order ASC, t.id ASC, r.id ASC");
+        $stmt->execute([
+            'daily_key' => eventsTaskPeriodKey('daily', $now),
+            'weekly_key' => eventsTaskPeriodKey('weekly', $now),
+            'monthly_key' => eventsTaskPeriodKey('monthly', $now),
+            'starts_at' => $now,
+            'ends_at' => $now,
+            'progress_user' => $userId,
+            'claim_user' => $userId,
+        ]);
 
-        foreach ($rows as $row) {
+        $tasks = [];
+        $activityTypes = eventsAllowedActivityTypes();
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
             if (!eventsTaskQueryEligible($row, $scope, $balance)) {
                 continue;
             }
-            $periodKey = eventsTaskPeriodKey((string)$row['task_type'], $now);
-            $progressStmt = $pdo->prepare("SELECT progress_count, is_completed FROM events_user_task_progress
-                WHERE user_id = ? AND task_id = ? AND requirement_id = ? AND period_key = ? LIMIT 1");
-            $progressStmt->execute([$userId, (int)$row['id'], (int)$row['requirement_id'], $periodKey]);
-            $progress = $progressStmt->fetch(PDO::FETCH_ASSOC) ?: ['progress_count' => 0, 'is_completed' => 0];
 
-            $claimStmt = $pdo->prepare("SELECT id FROM events_task_claims WHERE user_id = ? AND task_id = ? AND period_key = ? LIMIT 1");
-            $claimStmt->execute([$userId, (int)$row['id'], $periodKey]);
-            $claimed = (bool)$claimStmt->fetchColumn();
-            $current = min((int)$progress['progress_count'], (int)$row['target_count']);
-            $completed = eventsTaskRequirementComplete((int)$progress['progress_count'], (int)$row['target_count']);
+            $taskId = (int)$row['id'];
+            $activityType = (string)$row['activity_type'];
+            $activityLabel = $activityTypes[$activityType] ?? $activityType;
+            $targetCount = max(1, (int)$row['target_count']);
+            $progressCount = max(0, min((int)$row['progress_count'], $targetCount));
+            $completed = eventsTaskRequirementComplete($progressCount, $targetCount);
+            $rewardType = (string)$row['reward_type'];
+            $rewardValue = (string)($row['reward_value'] ?? '');
+            $rewardQuantity = (int)$row['reward_quantity'];
+            $privateReward = in_array($rewardType, ['coupon', 'custom'], true);
 
-            $groups[(string)$row['task_type']][] = [
-                'id' => (int)$row['id'],
+            $tasks[$taskId] ??= [
+                'id' => $taskId,
                 'title' => (string)$row['title'],
                 'description' => (string)($row['description'] ?? ''),
                 'task_type' => (string)$row['task_type'],
-                'activity_type' => (string)$row['activity_type'],
-                'activity_label' => eventsAllowedActivityTypes()[(string)$row['activity_type']] ?? (string)$row['activity_type'],
-                'period_key' => $periodKey,
-                'progress_count' => $current,
-                'target_count' => (int)$row['target_count'],
-                'progress_percent' => min(100, (int)floor(($current / max(1, (int)$row['target_count'])) * 100)),
-                'is_completed' => $completed,
-                'is_claimed' => $claimed,
-                'reward_type' => (string)$row['reward_type'],
-                'reward_value' => (string)($row['reward_value'] ?? ''),
-                'reward_quantity' => (int)$row['reward_quantity'],
-                'reward_label' => eventsRewardLabel((string)$row['reward_type'], (string)($row['reward_value'] ?? ''), (int)$row['reward_quantity']),
+                'activity_type' => $activityType,
+                'activity_label' => $activityLabel,
+                'period_key' => (string)$row['period_key'],
+                'progress_count' => 0,
+                'target_count' => 0,
+                'is_completed' => true,
+                'is_claimed' => $row['claim_id'] !== null,
+                'reward_type' => $rewardType,
+                'reward_value' => $privateReward ? '' : $rewardValue,
+                'reward_quantity' => $rewardQuantity,
+                'reward_label' => $privateReward ? eventsAllowedTaskRewardTypes()[$rewardType] : eventsRewardLabel($rewardType, $rewardValue, $rewardQuantity),
+                'requirements' => [],
             ];
+            $tasks[$taskId]['requirements'][] = [
+                'activity_type' => $activityType,
+                'activity_label' => $activityLabel,
+                'progress_count' => $progressCount,
+                'target_count' => $targetCount,
+                'is_completed' => $completed,
+            ];
+            $tasks[$taskId]['progress_count'] += $progressCount;
+            $tasks[$taskId]['target_count'] += $targetCount;
+            $tasks[$taskId]['is_completed'] = $tasks[$taskId]['is_completed'] && $completed;
+        }
+
+        foreach ($tasks as $task) {
+            $task['progress_percent'] = (int)floor(100 * $task['progress_count'] / $task['target_count']);
+            $groups[$task['task_type']][] = $task;
         }
 
         return ['balance' => $balance, 'groups' => $groups, 'history' => eventsGetActivityHistory($pdo, $userId, 8)];
@@ -979,6 +1025,10 @@ if (!function_exists('eventsClaimTaskReward')) {
         }
 
         try {
+            if (!eventsLockUserAccounting($pdo, $userId)) {
+                throw new RuntimeException('Kullanıcı hesabı bulunamadı.');
+            }
+
             $taskStmt = $pdo->prepare("SELECT * FROM events_tasks WHERE id = ? AND is_active = 1 LIMIT 1");
             $taskStmt->execute([$taskId]);
             $task = $taskStmt->fetch(PDO::FETCH_ASSOC);
@@ -1079,11 +1129,13 @@ if (!function_exists('eventsClaimTaskReward')) {
 if (!function_exists('eventsGrantRaffleEntries')) {
     function eventsGrantRaffleEntries(PDO $pdo, int $userId, string $rewardValue, int $quantity): void
     {
-        $raffleId = (int)$rewardValue;
-        if ($raffleId <= 0) {
-            $stmt = $pdo->query("SELECT id FROM events_raffles WHERE is_active = 1 AND status = 'active' AND start_date <= NOW() AND end_date >= NOW() ORDER BY end_date ASC LIMIT 1");
-            $raffleId = (int)($stmt ? $stmt->fetchColumn() : 0);
-        }
+        $requestedId = (int)$rewardValue;
+        $available = "is_active = 1 AND status = 'active' AND start_date <= NOW() AND end_date >= NOW()";
+        $stmt = $requestedId > 0
+            ? $pdo->prepare("SELECT id FROM events_raffles WHERE id = ? AND {$available} FOR UPDATE")
+            : $pdo->prepare("SELECT id FROM events_raffles WHERE {$available} ORDER BY end_date, id LIMIT 1 FOR UPDATE");
+        $stmt->execute($requestedId > 0 ? [$requestedId] : []);
+        $raffleId = (int)$stmt->fetchColumn();
         if ($raffleId <= 0) {
             throw new RuntimeException('Aktif çekiliş bulunamadı.');
         }

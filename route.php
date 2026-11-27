@@ -6,30 +6,33 @@ use App\Core\Http\Request;
 use App\Core\Routing\AssetRouteAdapter;
 use App\Modules\Events\Api\EventsApiHandler;
 
+require_once __DIR__ . '/includes/autoloader.php';
+
+$requestPath = '/' . ltrim(rawurldecode(Request::pathFromUri((string) ($_SERVER['REQUEST_URI'] ?? '/'))), '/');
+
 // Static file passthrough for PHP built-in dev server.
 // Without this, the router sets Content-type: text/html for all requests,
 // which breaks CSS, JS, and font delivery.
-$uri = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
-if ($uri !== null && $uri !== false && $uri !== '/') {
-    $decoded = rawurldecode($uri);
+if ($requestPath !== '/') {
     // Prevent path traversal: reject any path containing '..'
-    if (str_contains($decoded, '..') || str_contains($decoded, '\\') || preg_match('/[\x00-\x1f\x7f]/', $decoded)) {
+    if (str_contains($requestPath, '..') || str_contains($requestPath, '\\') || preg_match('/[\x00-\x1f\x7f]/', $requestPath)) {
         http_response_code(400);
         header('Content-Type: text/plain; charset=UTF-8');
         exit('Geçersiz istek yolu.');
     }
-    $filePath = __DIR__ . str_replace('/', DIRECTORY_SEPARATOR, $decoded);
-    $realPath = realpath($filePath);
-    if (PHP_SAPI === 'cli-server' && preg_match('~(?:^|/)\.|^/(?:vendor|node_modules|docs|tests|scripts|deployment|database|includes|storage)(?:/|$)~i', $decoded)) {
+    if (PHP_SAPI === 'cli-server' && preg_match('~(?:^|/)\.|^/(?:vendor|node_modules|docs|tests|scripts|deployment|database|includes|storage|logs)(?:/|$)~i', $requestPath)) {
         http_response_code(403);
         exit;
     }
+
+    $filePath = __DIR__ . str_replace('/', DIRECTORY_SEPARATOR, $requestPath);
+    $realPath = realpath($filePath);
     if (PHP_SAPI === 'cli-server' && $realPath !== false && str_starts_with($realPath, __DIR__ . DIRECTORY_SEPARATOR) && is_file($realPath)) {
         return false;
     }
 }
 
-$statelessSeoRoutePath = strtolower(rawurldecode((string) ($uri ?? '')));
+$statelessSeoRoutePath = strtolower($requestPath);
 if (
     $statelessSeoRoutePath !== ''
     && preg_match('~(?:^|/)(?:robots\.txt|sitemap\.xml|(?:page|category|topic|profile|image)-sitemap(?:-\d+)?\.xml|favicon\.ico|xmlrpc\.php)$~i', $statelessSeoRoutePath) === 1
@@ -79,6 +82,7 @@ function routerRequireFile(string $relativePath): void
     $baseUri = $GLOBALS['baseUri'] ?? '';
     $envConfig = $GLOBALS['envConfig'] ?? [];
     $appDebug = $GLOBALS['appDebug'] ?? false;
+    $isLoggedIn = $GLOBALS['isLoggedIn'];
     require $target;
     exit;
 }
@@ -95,10 +99,9 @@ function routerDispatchTarget(string $target, string $scriptContext = '', array 
     exit;
 }
 
-function routeSegmentsFromRequest(string $baseUri): array
+function routeSegmentsFromPath(string $path, string $baseUri): array
 {
-    $path = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
-    $path = trim(rawurldecode($path), '/');
+    $path = trim($path, '/');
     $base = trim($baseUri, '/');
 
     if ($base !== '' && ($path === $base || str_starts_with($path, $base . '/'))) {
@@ -418,7 +421,7 @@ function routerHandleManagedStaticPageRoute(array $segments, ?PDO $pdo): void
     }
 }
 
-$segments = routeSegmentsFromRequest((string) ($baseUri ?? ''));
+$segments = routeSegmentsFromPath($requestPath, (string) ($baseUri ?? ''));
 $cleanRoute = implode('/', $segments);
 $settings = getAdminSettings($pdo);
 

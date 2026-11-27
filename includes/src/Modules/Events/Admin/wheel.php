@@ -89,7 +89,7 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 
 $config = eventsGetConfig($pdo ?? null, true);
 $rewards = [];
@@ -359,10 +359,7 @@ $renderWheelRewardForm = static function (array $reward, string $panelKey, bool 
     <?php
 };
 ?>
-<div data-ui-events-wheel-ajax-root>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="wheel">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
         'Çark Yönetimi',
@@ -370,6 +367,8 @@ $renderWheelRewardForm = static function (array $reward, string $panelKey, bool 
         'bi-arrow-clockwise'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
     <div class="admin-card ui-events-admin-panel ui-events-rules-master-shell ui-events-admin-master-card ui-events-wheel-master-shell ui-section ui-panel ui-card" id="ui-events-admin-tab-wheel-management" role="tabpanel">
         <div class="card-body ui-events-rules-master-body ui-events-admin-master-body ui-events-wheel-master-body ui-panel__body">
@@ -377,12 +376,12 @@ $renderWheelRewardForm = static function (array $reward, string $panelKey, bool 
 
             <div class="ui-events-master-actionbar ui-events-admin-actionbar ui-events-wheel-section-tabs ui-cluster" data-ui-events-wheel-toolbar data-ui-events-admin-component="actionbar">
                 <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" aria-label="Çark yönetimi menüsü">
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" role="tab" aria-selected="true" aria-controls="ui-events-admin-tab-wheel-management" data-ui-events-tab="management" data-ui-events-wheel-ajax-link>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" aria-current="page">
                         <i class="bi bi-sliders"></i> Çark Yönetimi
                     </a>
                     <button class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" type="button" data-ui-events-wheel-new="new"><i class="bi bi-plus-lg"></i> Yeni Ödül</button>
                     <button class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" type="button" data-ui-events-wheel-settings="settings"><i class="bi bi-sliders"></i> Çark Ayarları</button>
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=history') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" role="tab" aria-selected="false" aria-controls="ui-events-admin-tab-wheel-history" data-ui-events-tab="history" data-ui-events-wheel-ajax-link><i class="bi bi-clock-history"></i> Çark Geçmişi</a>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-wheel.php?tab=history') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab"><i class="bi bi-clock-history"></i> Çark Geçmişi</a>
                 </div>
             </div>
 
@@ -427,7 +426,7 @@ $renderWheelRewardForm = static function (array $reward, string $panelKey, bool 
                     <?php endif; ?>
                 </div>
 
-                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-wheel-detail-panel ui-admin-modal-shell ui-modal-shell ui-panel" data-ui-events-wheel-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Cark ayarlari" hidden>
+                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-wheel-detail-panel ui-admin-modal-overlay" data-ui-events-wheel-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Çark ayarları" hidden>
                     <?php $renderWheelConfigForm($config, (string)($baseUri ?? '')); ?>
                     <?php $renderWheelRewardForm($newReward, 'new', $initialRewardKey === 'new', (string)($baseUri ?? ''), $totalActiveWeight, $wheelStockLabel, $wheelChanceLabel); ?>
                     <?php foreach ($rewards as $reward): ?>
@@ -439,6 +438,4 @@ $renderWheelRewardForm = static function (array $reward, string $panelKey, bool 
             </div>
         </div>
     </div>
-</div>
-
 </div>

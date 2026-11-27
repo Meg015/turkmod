@@ -398,7 +398,7 @@ final class NotificationPreferenceService
 
         return [
             'enabled' => $enabled,
-            'sound_enabled' => $enabled && $this->bool($settings, 'message_notification_sound_enabled', '0'),
+            'sound_enabled' => $enabled && $this->bool($settings, 'message_notification_sound_enabled', '1'),
             'desktop_enabled' => $enabled && $this->bool($settings, 'message_desktop_notifications_enabled', '0'),
         ];
     }

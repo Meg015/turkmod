@@ -286,6 +286,10 @@ foreach ($authVars as $authVarKey) {
 // yapilandirilmis upload.* sozlesmesini olusturur.
 $uploadRendererVars = [
     'upload_mode' => '',
+    'upload_unavailable_message' => '',
+    'upload_requires_review' => true,
+    'upload_review_title' => 'Kontrol ve Onay',
+    'upload_submit_label' => 'Modu Onaya Gönder',
     'upload_form_action' => '',
     'upload_csrf_token' => '',
     'upload_submit_token' => '',
@@ -649,6 +653,7 @@ echo htmlspecialchars($_mLabel);
                             data-notif-api="<?= htmlspecialchars($baseUri . '/api/notifications.php', ENT_QUOTES, 'UTF-8') ?>"
                             data-notif-read-api="<?= htmlspecialchars($baseUri . '/api/notifications-read.php', ENT_QUOTES, 'UTF-8') ?>"
                             data-notif-url="<?= htmlspecialchars($_notificationsUrl, ENT_QUOTES, 'UTF-8') ?>"
+                            data-notif-realtime-enabled="<?= !empty($_topbarUnreadState['notifications_realtime_enabled']) ? '1' : '0' ?>"
                         >
                             <button class="notif-toggle" type="button" aria-expanded="false" aria-label="Bildirimleri aç" data-notif-toggle>
                                 <i class="bi bi-bell-fill"></i>

@@ -6,7 +6,8 @@ $GLOBALS['_cache_control_set'] = true;
 
 require_once __DIR__ . "/includes/init.php";
 
-$pdo = $pdo ?? null;
+global $pdo, $baseUri, $isLoggedIn, $themeManager, $envConfig, $_lay;
+
 $settings = function_exists('getAdminSettings') ? getAdminSettings($pdo) : [];
 $usesThemeRenderer = function_exists('usesPublicThemeRenderer')
     && usesPublicThemeRenderer()

@@ -7,24 +7,12 @@ html[data-public-theme="turkmod"] body.public-page-leaderboard .site-main--focus
 
 html[data-public-theme="turkmod"] body.public-page-leaderboard .site-main--focus .content-area > .leaderboard-container {
     width: min(var(--container-wide), calc(100% - var(--space-8))) !important;
-    margin: var(--space-5) auto var(--space-10) !important;
+    margin: 0 auto !important;
     padding: 0 !important;
 }
 
 html[data-public-theme="turkmod"] body.public-page-leaderboard .site-header .navbar-nav > .nav-item:nth-child(n + 3) {
     display: none !important;
-}
-
-html[data-public-theme="turkmod"] body.public-page-leaderboard .site-footer .site-footer-copy {
-    display: none !important;
-}
-
-html[data-public-theme="turkmod"] body.public-page-leaderboard .site-footer .site-footer-bar::after {
-    content: "© 2026. TurkMod - Tüm hakları saklıdır.";
-    display: block;
-    color: var(--public-footer-muted, var(--text-dim));
-    font-size: 0.95rem;
-    line-height: 1.5;
 }
 
 html[data-public-theme="turkmod"] .leaderboard-container .ui-panel {
@@ -45,7 +33,7 @@ html[data-public-theme="turkmod"] .leaderboard-container .leaderboard-eyebrow {
 }
 
 html[data-public-theme="turkmod"] .leaderboard-container .leaderboard-title h1 {
-    font-size: var(--font-size-3xl);
+    font-size: var(--t-page-title-size);
     font-weight: var(--font-weight-extrabold);
     font-family: var(--font-family-base);
     color: var(--color-text);

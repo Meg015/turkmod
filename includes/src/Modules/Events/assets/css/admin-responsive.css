@@ -15,36 +15,6 @@
         grid-template-columns: 1fr;
     }
 
-    /* Sidebar */
-    .admin-sidebar {
-        position: fixed;
-        left: -100%;
-        top: 0;
-        width: 280px;
-        height: 100vh;
-        z-index: 1000;
-        transition: left 0.3s ease;
-        box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
-    }
-
-    .admin-sidebar.is-open {
-        left: 0;
-    }
-
-    .admin-sidebar-toggle {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 44px;
-        height: 44px;
-        border: none;
-        background: var(--admin-bg-secondary);
-        color: var(--admin-text-primary);
-        border-radius: 8px;
-        cursor: pointer;
-        font-size: 1.2rem;
-    }
-
     /* Tables */
     .ui-events-table {
         font-size: 0.9rem;
@@ -156,47 +126,6 @@
         padding: 12px;
     }
 
-    /* Tables - Stack on mobile */
-    .ui-events-table {
-        display: block;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-    }
-
-    .ui-events-table thead {
-        display: none;
-    }
-
-    .ui-events-table tbody,
-    .ui-events-table tr,
-    .ui-events-table td {
-        display: block;
-        width: 100%;
-    }
-
-    .ui-events-table tr {
-        margin-bottom: 16px;
-        border: 1px solid var(--admin-border);
-        border-radius: 8px;
-        padding: 12px;
-    }
-
-    .ui-events-table td {
-        padding: 8px 0;
-        text-align: right;
-        position: relative;
-        padding-left: 50%;
-    }
-
-    .ui-events-table td::before {
-        content: attr(data-label);
-        position: absolute;
-        left: 0;
-        font-weight: 600;
-        text-align: left;
-        color: var(--admin-text-secondary);
-    }
-
     /* Forms */
     .ui-events-field input,
     .ui-events-field select,
@@ -213,11 +142,6 @@
     /* Grid */
     .admin-stat-grid {
         grid-template-columns: 1fr;
-    }
-
-    /* Sidebar */
-    .admin-sidebar {
-        width: 100%;
     }
 
     /* Modals */
@@ -263,15 +187,6 @@
 
 /* Touch Device Optimizations */
 @media (hover: none) and (pointer: coarse) {
-    /* Larger touch targets */
-    button,
-    a,
-    input[type="checkbox"],
-    input[type="radio"] {
-        min-height: 44px;
-        min-width: 44px;
-    }
-
     /* Remove hover effects */
     .ui-admin-btn:hover {
         transform: none;

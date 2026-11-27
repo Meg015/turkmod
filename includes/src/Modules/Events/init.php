@@ -9,3 +9,4 @@ require_once __DIR__ . '/Support/helpers/asset-helpers.php';
 require_once __DIR__ . '/Support/helpers/notification-helpers.php';
 require_once __DIR__ . '/Support/helpers/security-helpers.php';
 require_once __DIR__ . '/Support/helpers/admin-ui-helpers.php';
+require_once __DIR__ . '/Support/helpers/reward-catalog.php';

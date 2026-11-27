@@ -9,6 +9,7 @@
 !.env.production.example
 
 # ---- Runtime data ----
+/logs/
 storage/logs/*
 !storage/logs/.gitkeep
 storage/cache/*

@@ -6,9 +6,10 @@ require_once __DIR__ . '/_shared.php';
 
 global $pdo, $baseUri;
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 $ready = eventsTablesReady($pdo ?? null);
-$candidates = [];
+$readyCandidates = [];
+$ongoingCandidates = [];
 $recentDraws = [];
 if ($ready) {
     try {
@@ -23,8 +24,6 @@ if ($ready) {
             ORDER BY r.end_date ASC
             LIMIT 50")->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
-        $readyCandidates = [];
-        $ongoingCandidates = [];
         $now = time();
         foreach ($candidatesRaw as $raffle) {
             $end = strtotime((string)$raffle['end_date']);
@@ -45,29 +44,29 @@ if ($ready) {
     }
 }
 
-$activeTab = $_GET['tab'] ?? 'ready';
+$requestedSection = (string)($_GET['section'] ?? '');
+$activeTab = in_array($requestedSection, ['ready', 'ongoing', 'recent'], true) ? $requestedSection : 'ready';
 ?>
-<div data-ui-events-wheel-ajax-root>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="raffles">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
-        'Çekiliş Yönetimi',
-        'Çekiliş takvimini, katılım limitlerini, durum geçişlerini ve ödül havuzu eşleşmelerini yönetin.',
-        'bi-ticket-perforated'
+        'Çekiliş Çekimi',
+        'Süresi dolan çekilişleri sonuçlandırın ve önceki çekimleri inceleyin.',
+        'bi-shuffle'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
 <div class="admin-card ui-events-admin-panel ui-events-rules-master-shell ui-events-admin-master-card ui-events-raffles-master-shell ui-section ui-panel ui-card">
     <div class="card-body ui-events-rules-master-body ui-events-admin-master-body ui-events-raffles-master-body ui-panel__body">
 
     <div class="ui-events-master-actionbar ui-events-admin-actionbar ui-events-wheel-section-tabs ui-cluster" data-ui-events-wheel-toolbar data-ui-events-admin-component="actionbar">
         <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" aria-label="Çekiliş yönetimi menüsü">
-            <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" role="tab" aria-selected="false" aria-controls="ui-events-admin-tab-raffle-management" data-ui-events-tab="management" data-ui-events-wheel-ajax-link>
+            <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab">
                 <i class="bi bi-sliders"></i> Çekiliş Yönetimi
             </a>
-            <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=draw') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" role="tab" aria-selected="true" aria-controls="ui-events-admin-tab-raffle-draw" data-ui-events-tab="draw" data-ui-events-wheel-ajax-link><i class="bi bi-shuffle"></i> Çekiliş Çekimi</a>
+            <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=draw') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" aria-current="page"><i class="bi bi-shuffle"></i> Çekiliş Çekimi</a>
         </div>
     </div>
 </div>
@@ -110,7 +109,7 @@ $activeTab = $_GET['tab'] ?? 'ready';
                                         <td><?= (int)$raffle['winner_count'] ?></td>
                                         <td><span class="ui-events-badge <?= $canDraw ? 'ui-events-badge-success' : 'ui-events-badge-warning' ?>"><?= $canDraw ? 'Hazır' : 'Yetersiz' ?></span></td>
                                         <td>
-                                            <form class="ui-events-draw-form" data-raffle-id="<?= (int)$raffle['id'] ?>">
+                                            <form class="ui-events-draw-form" method="post" action="<?= e(eventsPublicUrl('api/raffle-draw')) ?>" data-raffle-id="<?= (int)$raffle['id'] ?>">
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="raffle_id" value="<?= (int)$raffle['id'] ?>">
                                                 <input type="hidden" name="notes" value="Admin panel çekimi">
@@ -179,5 +178,4 @@ $activeTab = $_GET['tab'] ?? 'ready';
 
         </div>
     </div>
-</div>
 </div>

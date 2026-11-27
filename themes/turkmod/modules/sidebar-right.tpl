@@ -1,6 +1,6 @@
 <aside class="sidebar sidebar-right ui-theme-sidebar-builder ui-theme-sidebar-builder-right" data-ui-style-number="--ui-theme-sidebar-width:{sidebar_width}px">
 <div class="d-block px-2 px-lg-0">
-<div class="row g-4">
+<div class="row ui-theme-sidebar-grid">
 {loop sidebar_widgets}
 {if sidebar_widget.is_recent_comments}
 <div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0">{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body">{loop sidebar_widget.items}<a class="d-flex gap-3 mb-3 comment-item" href="{item.url}"><span class="avatar avatar-sm"><span class="avatar-img rounded-circle avatar-fallback default-avatar"><img src="{item.avatar}" alt="{item.author}" title="{item.author}" width="40" height="40" loading="lazy" data-ui-avatar-img data-ui-avatar-fallback="{user_avatar_fallback}"></span></span><span class="min-w-0"><strong class="d-block text-truncate">{item.author}</strong><small class="d-block text-secondary comment-excerpt">{item.excerpt}</small><small class="text-secondary">{item.date}</small></span></a>{/loop}</div></div></div>
@@ -39,7 +39,19 @@
 {/if}
 
 {if sidebar_widget.is_community_activity}
-<div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><div class="ui-theme-stat-mini-grid ui-theme-activity-grid ui-grid">{loop sidebar_widget.items}<div><i class="bi {item.icon}"></i><strong>{item.value}</strong><small>{item.label}</small></div>{/loop}</div></div></div></div>
+<div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><p class="small text-secondary mb-2">{sidebar_widget.activity_period_label}</p><div class="ui-theme-stat-mini-grid ui-theme-activity-grid ui-grid">{loop sidebar_widget.items}<div><i class="bi {item.icon}"></i><strong>{item.value}</strong><small>{item.label}</small></div>{/loop}</div></div></div></div>
+{/if}
+
+{if sidebar_widget.is_site_active_since}
+<div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><strong class="d-block mb-1">{sidebar_widget.site_elapsed}</strong><small class="text-secondary">Açılış <time datetime="{sidebar_widget.site_start_date}">{sidebar_widget.site_start_label}</time></small></div></div></div>
+{/if}
+
+{if sidebar_widget.is_latest_published_mods}
+<div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body">{loop sidebar_widget.items}<a class="ui-theme-topic-mini" href="{item.url}">{if item.image}<img src="{item.image}" alt="" width="58" height="44" loading="lazy" decoding="async">{/if}<span><strong>{item.title}</strong><small>{item.meta}</small></span></a>{/loop}</div></div></div>
+{/if}
+
+{if sidebar_widget.is_latest_public_members}
+<div class="col-sm-6 col-lg-12"><div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body">{loop sidebar_widget.items}<a class="ui-theme-topic-mini" href="{item.url}"><i class="bi bi-person-circle" aria-hidden="true"></i><span><strong>{item.title}</strong><small>{item.meta}</small></span></a>{/loop}</div></div></div>
 {/if}
 
 {if sidebar_widget.is_user_action}

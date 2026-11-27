@@ -104,7 +104,19 @@
 {/if}
 
 {if sidebar_widget.is_community_activity}
-<div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><div class="ui-theme-stat-mini-grid ui-theme-activity-grid ui-grid">{loop sidebar_widget.items}<div><i class="bi {item.icon}"></i><strong>{item.value}</strong><small>{item.label}</small></div>{/loop}</div></div></div>
+<div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><p class="small text-secondary mb-2">{sidebar_widget.activity_period_label}</p><div class="ui-theme-stat-mini-grid ui-theme-activity-grid ui-grid">{loop sidebar_widget.items}<div><i class="bi {item.icon}"></i><strong>{item.value}</strong><small>{item.label}</small></div>{/loop}</div></div></div>
+{/if}
+
+{if sidebar_widget.is_site_active_since}
+<div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body"><strong class="d-block mb-1">{sidebar_widget.site_elapsed}</strong><small class="text-secondary">Açılış <time datetime="{sidebar_widget.site_start_date}">{sidebar_widget.site_start_label}</time></small></div></div>
+{/if}
+
+{if sidebar_widget.is_latest_published_mods}
+<div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body">{loop sidebar_widget.items}<a class="ui-theme-topic-mini" href="{item.url}">{if item.image}<img src="{item.image}" alt="" width="58" height="44" loading="lazy" decoding="async">{/if}<span><strong>{item.title}</strong><small>{item.meta}</small></span></a>{/loop}</div></div>
+{/if}
+
+{if sidebar_widget.is_latest_public_members}
+<div class="{sidebar_widget.class} card ui-panel" data-ui-style-color="{sidebar_widget.color_style}"><div class="card-header pb-0 border-0 ui-panel__head"><h5 class="card-title mb-0"><i class="bi {sidebar_widget.icon} me-2" aria-hidden="true"></i>{sidebar_widget.title}</h5></div><div class="card-body ui-panel__body">{loop sidebar_widget.items}<a class="ui-theme-topic-mini" href="{item.url}"><i class="bi bi-person-circle" aria-hidden="true"></i><span><strong>{item.title}</strong><small>{item.meta}</small></span></a>{/loop}</div></div>
 {/if}
 
 {if sidebar_widget.is_user_action}

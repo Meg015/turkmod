@@ -2,6 +2,8 @@
 
 .notifications-shell {
     --notification-message-lines: 3;
+    display: grid;
+    gap: var(--space-3);
     width: min(1180px, calc(100% - var(--space-6, 1.5rem)));
     margin: var(--space-6, 1.5rem) auto var(--space-16, 4rem);
     color: var(--theme-text, #111827);
@@ -54,7 +56,7 @@
 
 .notifications-hero h1 {
     margin: 0;
-    font-size: clamp(1.8rem, 3vw, 2.6rem);
+    font-size: var(--font-size-2xl);
     line-height: var(--line-height-tight, 1.25);
     letter-spacing: 0;
 }
@@ -101,7 +103,7 @@
     display: flex;
     gap: var(--space-3, 0.75rem);
     align-items: flex-start;
-    margin: var(--space-5, 1.25rem) 0 0;
+    margin: 0;
     padding: var(--space-4, 1rem);
     border-radius: var(--radius-md, 8px);
     font-weight: var(--font-weight-semibold, 600);
@@ -129,7 +131,6 @@
     grid-template-columns: 280px minmax(0, 1fr);
     gap: var(--space-6, 1.5rem);
     align-items: start;
-    margin-top: var(--space-6, 1.5rem);
 }
 
 .notifications-rail,
@@ -751,17 +752,16 @@
     margin-top: var(--space-5, 1.25rem);
 }
 
-.settings-group-head {
-    display: flex;
+.notifications-shell .notification-settings .settings-group-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-4, 1rem);
     margin-bottom: var(--space-3, 0.75rem);
 }
 
 .settings-group-icon {
     display: inline-grid;
-    flex: 0 0 var(--space-11, 2.75rem);
     place-items: center;
     width: var(--space-11, 2.75rem);
     height: var(--space-11, 2.75rem);
@@ -801,10 +801,6 @@
 
 .settings-group-switch .notification-switch {
     margin-top: 0;
-}
-
-.settings-group-panel.is-group-disabled .settings-grid {
-    opacity: 0.72;
 }
 
 .settings-grid {
@@ -1087,7 +1083,6 @@
 
     .notifications-panel-head,
     .settings-intro,
-    .settings-group-head,
     .notifications-toolbar {
         flex-direction: column;
         align-items: stretch;
@@ -1128,7 +1123,12 @@
         justify-self: start;
     }
 
+    .notifications-shell .notification-settings .settings-group-head {
+        grid-template-columns: auto minmax(0, 1fr);
+    }
+
     .settings-group-switch {
+        grid-column: 2;
         justify-content: space-between;
         width: 100%;
         margin-left: 0;
@@ -1238,7 +1238,7 @@
 /* Final notification center polish */
 .notifications-shell {
     width: min(var(--container-wide), calc(100% - var(--space-8))) !important;
-    margin-top: var(--space-5) !important;
+    margin-block: 0 !important;
 }
 
 .notifications-hero,
@@ -1259,7 +1259,7 @@
 
 .notifications-workspace {
     grid-template-columns: minmax(0, .32fr) minmax(0, 1fr) !important;
-    gap: var(--space-5) !important;
+    gap: var(--space-3) !important;
 }
 
 .notifications-rail {
@@ -1365,5 +1365,11 @@
 
     .notification-item {
         grid-template-columns: 1fr !important;
+    }
+}
+
+@media (max-width: 640px) {
+    .notifications-hero h1 {
+        font-size: var(--font-size-xl);
     }
 }

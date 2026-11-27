@@ -92,11 +92,14 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                     <div class="ui-events-list">
                         <?php foreach ($raffles as $raffle): ?>
                             <?php
-                            $joined = (int)($raffle['user_entries'] ?? 0) > 0;
+                            $userEntries = (int)($raffle['user_entries'] ?? 0);
+                            $maximumEntries = max(1, (int)$raffle['max_entries_per_user']);
+                            $remainingEntries = max(0, $maximumEntries - $userEntries);
+                            $joined = $userEntries > 0;
                             $isDrawn = (string)$raffle['status'] === 'drawn';
-                            $isExpired = strtotime((string)$raffle['end_date']) <= time();
-                            $canJoin = eventsRaffleIsOpen($raffle) && !$joined && (int)$raffle['user_entries'] < (int)$raffle['max_entries_per_user'];
                             $endTs = strtotime((string)$raffle['end_date']);
+                            $isExpired = $endTs <= time();
+                            $canJoin = eventsRaffleIsOpen($raffle) && $remainingEntries > 0;
                             $hoursLeft = max(0, ($endTs - time()) / 3600);
                             $participationText = $joined ? 'Katıldın' : ($canJoin ? 'Alınabilir' : eventsRaffleAvailabilityLabel($raffle));
                             ?>
@@ -108,23 +111,19 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                     <h3 class="ui-events-raffle-card-title ui-card"><?= e((string)$raffle['name']) ?></h3>
                                     <div class="ui-events-raffle-card-meta ui-card">
                                         <span><?= e(eventsStatusLabel((string)$raffle['status'])) ?></span>
-                                        <span class="ui-events-raffle-card-meta-sep ui-card"></span>
-                                        <span>Bitiş: <?= e(eventsFormatDateTime((string)$raffle['end_date'])) ?></span>
-                                        <span class="ui-events-raffle-card-meta-sep ui-card"></span>
-                                        <span>Katılım: <?= (int)$raffle['entry_count'] ?></span>
                                     </div>
                                     <div class="ui-events-raffle-card-stats ui-card" aria-label="Çekiliş detayları">
                                         <span><i class="bi bi-people"></i><strong data-ui-events-raffle-entry-count><?= (int)$raffle['entry_count'] ?></strong> katılım</span>
-                                        <span><i class="bi bi-person-check"></i><strong class="ui-events-raffle-participation-state" data-ui-events-inline-status><?= e($participationText) ?></strong></span>
+                                        <span><i class="bi bi-person-check"></i><strong class="ui-events-raffle-participation-state" aria-live="polite"><?= e($participationText) ?></strong></span>
                                         <span><i class="bi bi-calendar-event"></i><strong><?= e(eventsFormatDateTime((string)$raffle['end_date'])) ?></strong></span>
-                                        <?php if ((int)$raffle['max_entries_per_user'] > 1): ?>
-                                            <span><i class="bi bi-ticket"></i><strong data-ui-events-raffle-limit>Kalan hakkın: <?= max(0, (int)$raffle['max_entries_per_user'] - (int)$raffle['user_entries']) ?></strong></span>
+                                        <?php if ($maximumEntries > 1): ?>
+                                            <span><i class="bi bi-ticket"></i><strong data-ui-events-raffle-limit>Kalan hakkın: <?= $remainingEntries ?></strong></span>
                                         <?php endif; ?>
                                     </div>
-                                    <?php if (!$isDrawn && !$isExpired && $endTs > time()): ?>
-                                        <span class="ui-events-raffle-countdown<?= $hoursLeft < 6 ? ' is-urgent' : '' ?>" data-ui-events-countdown="<?= htmlspecialchars((string)$raffle['end_date']) ?>">
+                                    <?php if (!$isDrawn && !$isExpired && (string)$raffle['status'] === 'active'): ?>
+                                        <span class="ui-events-raffle-countdown<?= $hoursLeft < 6 ? ' is-urgent' : '' ?>" data-ui-events-countdown="<?= $endTs * 1000 ?>">
                                             <i class="bi bi-clock"></i>
-                                            <span class="ui-events-countdown-text">Yükleniyor...</span>
+                                            <span class="ui-events-countdown-text"><?= e(eventsFormatReadableDurationSeconds($endTs - time(), 'Süre doldu')) ?></span>
                                         </span>
                                     <?php endif; ?>
                                 </div>
@@ -133,10 +132,11 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
                                         <span class="ui-events-raffle-status ui-events-raffle-status-drawn"><i class="bi bi-check-circle"></i> Sonuçlandı</span>
                                     <?php elseif ($isExpired): ?>
                                         <span class="ui-events-raffle-status ui-events-raffle-status-expired"><i class="bi bi-clock-history"></i> Süresi doldu</span>
+                                    <?php elseif ($canJoin): ?>
+                                        <button class="ui-events-btn ui-events-btn-primary" type="button" data-ui-events-raffle-join="<?= (int)$raffle['id'] ?>"><i class="bi bi-plus-circle"></i> <?= $joined ? 'Tekrar katıl' : 'Katıl' ?></button>
+                                        <span class="ui-events-inline-status" data-ui-events-inline-status role="status" hidden></span>
                                     <?php elseif ($joined): ?>
                                         <span class="ui-events-raffle-status ui-events-raffle-status-joined"><i class="bi bi-check2-circle"></i> Katıldın</span>
-                                    <?php elseif ($canJoin): ?>
-                                        <button class="ui-events-btn ui-events-btn-primary" type="button" data-ui-events-raffle-join="<?= (int)$raffle['id'] ?>"><i class="bi bi-plus-circle"></i> Katıl</button>
                                     <?php else: ?>
                                         <span class="ui-events-raffle-status ui-events-raffle-status-closed"><?= e(eventsRaffleAvailabilityLabel($raffle)) ?></span>
                                     <?php endif; ?>
@@ -196,10 +196,5 @@ require dirname(__DIR__, 5) . '/includes/public-header.php';
     </section>
 </div>
 
-<script type="application/json" id="eventsRuntimeSettings"><?= json_encode([
-    'pollingInterval' => max(5, (int)($config['frontend_toast_polling_interval'] ?? 15)) * 1000,
-    'animationsEnabled' => !isset($config['frontend_animations_enabled']) || $config['frontend_animations_enabled'] === 'true',
-    'soundsEnabled' => !isset($config['frontend_sounds_enabled']) || $config['frontend_sounds_enabled'] === 'true',
-], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-<script src="<?= eventsGetAssetUrl('/events/assets/js/events.js', 'js') ?>" defer></script>
+<?php require __DIR__ . '/_runtime.php'; ?>
 <?php require dirname(__DIR__, 5) . '/includes/public-footer.php'; ?>

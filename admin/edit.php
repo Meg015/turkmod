@@ -26,6 +26,7 @@ if (!$topic) {
 }
 
 $categoryOptions = getAdminCategoryOptions($pdo);
+$publicationChannels = [];
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (!verify_csrf_token($_POST['_token'] ?? '')) {
@@ -41,21 +42,22 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
     $authorTopic = trim($_POST['author_topic'] ?? '');
     $topicVersion = trim($_POST['topic_version'] ?? '');
-    $categoryId = (int)($_POST['category_id'] ?? 0);
+    $categoryId = filter_var($_POST['category_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     $status = trim($_POST['status'] ?? 'draft');
     if (!in_array($status, ['draft', 'published'], true)) {
         $status = 'draft';
+    }
+    foreach (['email', 'in_app', 'message'] as $channel) {
+        if (($_POST['publish_notify_' . $channel] ?? '') === '1') {
+            $publicationChannels[] = $channel;
+        }
     }
     $keepMedia = $_POST['keep_media'] ?? [];
     $videoUrl = trim($_POST['topic_video_url'] ?? '');
     $downloadLines = trim($_POST['download_lines'] ?? '');
     $keepMediaIds = array_values(array_filter(array_map('intval', is_array($keepMedia) ? $keepMedia : [])));
 
-    if ($pdo && $categoryId <= 0) {
-        $categoryId = ensureDefaultCategory($pdo);
-    }
-
-    if ($pdo && $title !== '' && $content !== '' && $categoryId > 0) {
+    if ($pdo && $title !== '' && $content !== '' && $categoryId !== false) {
         // Unique slug oluştur (mevcut ID hariç)
         $slug = generateUniqueSlug($pdo, $title, 'topics', $id);
         
@@ -63,6 +65,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $uploadedPaths = [];
             topicRevisionEnsureSchema($pdo);
             $pdo->beginTransaction();
+            $statusQuery = $pdo->prepare('SELECT status FROM topics WHERE id = ? AND deleted_at IS NULL FOR UPDATE');
+            $statusQuery->execute([$id]);
+            $previousStatus = $statusQuery->fetchColumn();
+            if ($previousStatus === false) {
+                throw new RuntimeException('Konu artık düzenlenebilir durumda değil.');
+            }
             topicRevisionCapture($pdo, $id, (int)($_SESSION['_auth_user_id'] ?? 0), 'admin_update');
 
             $existingMediaRecords = getTopicMediaRecords($pdo, $id, true);
@@ -146,17 +154,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             syncTopicDownloadLinks($pdo, $id, $downloadLines);
 
             $pdo->commit();
-            seoInvalidateSitemapCaches();
-            notificationDispatchTopicPublished($pdo, array_replace($topic, [
-                'title' => $title,
-                'slug' => $slug,
-                'status' => $status,
-            ]), (string) ($topic['status'] ?? 'draft'), (int) ($_SESSION['_auth_user_id'] ?? 0) ?: null);
-            logActivity($pdo, 'topic_updated', 'topic', $id, ['title' => $title]);
-            adminAuditLogger()->logAction($pdo, 'topic_updated', 'topic', $id, 'Konu güncellendi', [], ['title' => $title], false);
-            flash('success', 'Konu düzenlendi');
-            header('Location: edit.php?id=' . $id);
-            exit;
         } catch (Throwable $e) {
             if ($pdo && $pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -165,7 +162,38 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 topicDeletePhysicalFile((string) $uploadedPath);
             }
             flash('error', safeErrorMessage($e, 'Güncelleme sırasında bir hata oluştu.'));
+            header('Location: edit.php?id=' . $id);
+            exit;
         }
+
+        flash('success', 'Konu düzenlendi.');
+        $actorId = (int) ($_SESSION['_auth_user_id'] ?? 0);
+        $enteredPublication = $status === 'published' && !in_array($previousStatus, ['published', 'approved'], true);
+        if ($enteredPublication && $publicationChannels !== []) {
+            $delivery = (new \App\Modules\TopicWorkflow\Services\TopicModerationNotificationService())->sendPublication(
+                $pdo, array_replace($topic, ['title' => $title]), $actorId,
+                (string) ($_SESSION['_auth_user_name'] ?? 'Yönetim'),
+                topicUrl($slug, $id), $publicationChannels
+            );
+            $channelLabels = ['email' => 'E-posta', 'in_app' => 'Site içi bildirim', 'message' => 'Özel mesaj'];
+            if ($delivery['sent'] !== []) {
+                $sent = array_map(static fn (string $channel): string => $channelLabels[$channel] . ($channel === 'email' ? ' kuyruğa alındı' : ' gönderildi'), $delivery['sent']);
+                flash('success', 'Konu yayımlandı. ' . implode(', ', $sent) . '.');
+            }
+            if ($delivery['failed'] !== []) {
+                $failed = array_map(static fn (string $channel): string => $channelLabels[$channel], $delivery['failed']);
+                flash('warning', 'Konu yayımlandı. Şu kanallara iletilemedi: ' . implode(', ', $failed) . '.');
+            }
+        }
+        try {
+            seoInvalidateSitemapCaches();
+            logActivity($pdo, 'topic_updated', 'topic', $id, ['title' => $title]);
+            adminAuditLogger()->logAction($pdo, 'topic_updated', 'topic', $id, 'Konu güncellendi', [], ['title' => $title], false);
+        } catch (Throwable $e) {
+            appLogException($e, ['source' => 'admin/edit.php', 'topic_id' => $id]);
+        }
+        header('Location: edit.php?id=' . $id);
+        exit;
     } else {
         flash('error', 'Başlık, kategori ve içerik alanları zorunludur.');
     }
@@ -182,6 +210,7 @@ if ($viewTopicUrl !== '') {
     $actionsHtml .= ' <a class="ui-admin-btn ui-admin-btn-outline ui-admin-btn-sm" href="' . htmlspecialchars($viewTopicUrl, ENT_QUOTES, 'UTF-8') . '" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right"></i> Sitede Gör</a>';
 }
 ?>
+<?= adminRenderFlashAlerts($successMsg, $errorMsg) ?>
 <?= adminRenderPageHero('bi-pencil-square', 'İçerik yönetimi', $pageTitle, 'İçeriğin bilgilerini, dosyalarını ve yayın durumunu düzenleyin.', [
     ['href' => 'topics.php', 'label' => 'Konulara dön', 'icon' => 'bi-arrow-left'],
 ]) ?>
@@ -212,6 +241,9 @@ if ($viewTopicUrl !== '') {
                 <div>
                     <label class="ui-admin-form-label">Kategori</label>
                     <select name="category_id" class="ui-admin-form-select" required>
+                        <?php if (!isset(array_column($categoryOptions, null, 'id')[(int) $topic['category_id']])): ?>
+                            <option value="<?= (int) $topic['category_id'] ?>" selected><?= htmlspecialchars((string) $topic['category']) ?> (mevcut kategori)</option>
+                        <?php endif; ?>
                         <?php foreach ($categoryOptions as $category): ?>
                             <option value="<?= (int)$category['id'] ?>" <?= (int)$topic['category_id'] === (int)$category['id'] ? 'selected' : '' ?>>
                                 <?= str_repeat('— ', (int)($category['depth'] ?? 0)) . htmlspecialchars((string)$category['name']) ?>
@@ -400,9 +432,18 @@ if ($viewTopicUrl !== '') {
                 <label class="ui-admin-form-label">Durum</label>
                 <select name="status" class="ui-admin-form-select">
                     <option value="draft" <?= $topic['status'] === 'draft' ? 'selected' : '' ?>>Taslak Olarak Kaydet</option>
-                    <option value="published" <?= $topic['status'] === 'published' ? 'selected' : '' ?>>Hemen Yayınla</option>
+                    <option value="published" <?= in_array($topic['status'], ['published', 'approved'], true) ? 'selected' : '' ?>>Hemen Yayınla</option>
                 </select>
             </div>
+            <fieldset class="topic-publication-options"<?= in_array($topic['status'], ['published', 'approved'], true) ? ' disabled' : '' ?>>
+                <legend>Yayın bildirimleri</legend>
+                <p>Konu yayına alındığında seçtiğiniz kanallardan konu sahibine bildirim gönderilir.</p>
+                <div class="topic-publication-channels">
+                    <label><input type="checkbox" name="publish_notify_email" value="1"> Yayınlayınca e-posta gönder</label>
+                    <label><input type="checkbox" name="publish_notify_in_app" value="1"> Yayınlayınca site içi bildirim gönder</label>
+                    <label><input type="checkbox" name="publish_notify_message" value="1"> Yayınlayınca özel mesaj gönder</label>
+                </div>
+            </fieldset>
             <div class="ui-admin-form-actions">
                 <button type="submit" class="ui-admin-btn ui-admin-btn-primary"><i class="bi bi-save"></i>Değişiklikleri Kaydet</button>
                 <a href="topics.php" class="ui-admin-btn ui-admin-btn-outline">İptal</a>

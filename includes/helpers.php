@@ -125,7 +125,7 @@ if (! function_exists('recordCronRun')) {
 
 if (! function_exists('publicTopbarUnreadState')) {
     /**
-     * @return array{notifications_show_badge:bool,notifications_unread_count:int,messages_unread_count:int}
+     * @return array{notifications_realtime_enabled:bool,notifications_show_badge:bool,notifications_unread_count:int,messages_unread_count:int}
      */
     function publicTopbarUnreadState(?PDO $pdo, int $userId): array
     {
@@ -137,6 +137,7 @@ if (! function_exists('publicTopbarUnreadState')) {
         }
 
         $state = [
+            'notifications_realtime_enabled' => false,
             'notifications_show_badge' => false,
             'notifications_unread_count' => 0,
             'messages_unread_count' => 0,
@@ -146,6 +147,7 @@ if (! function_exists('publicTopbarUnreadState')) {
             if (class_exists(\App\Modules\Notifications\Services\NotificationCenterService::class)) {
                 $payload = (new \App\Modules\Notifications\Services\NotificationCenterService())->dropdownPayload($pdo, $userId);
                 if (is_array($payload)) {
+                    $state['notifications_realtime_enabled'] = !empty($payload['ok']) && empty($payload['disabled']) && empty($payload['muted']);
                     $state['notifications_show_badge'] = !empty($payload['show_badge']);
                     if ($state['notifications_show_badge']) {
                         $state['notifications_unread_count'] = max(0, (int) ($payload['unread_count'] ?? 0));

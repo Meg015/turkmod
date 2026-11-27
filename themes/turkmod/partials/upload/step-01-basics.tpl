@@ -10,11 +10,18 @@
 <div class="upload-live-hint" data-live-hint="title" aria-live="polite"></div>
 </div>
 <div class="col-md-4">
-<label class="form-label">Kategori <span class="text-danger">*</span></label>
-<select name="category_id" class="form-select" required>
-{loop upload.categories}<option value="{item.id}"{if item.selected} selected{/if}>{item.label}</option>{/loop}
+<label class="form-label" for="upload-category">Kategori <span class="text-danger">*</span></label>
+<div class="upload-category-control">
+<i class="bi bi-folder2-open upload-category-icon" aria-hidden="true"></i>
+<select id="upload-category" name="category_id" class="form-select" aria-describedby="upload-category-help" required>
+{if upload.is_create}<option value="" disabled selected>Bir kategori seçin</option>{/if}
+{loop upload.categories}<option value="{item.id}"{if item.disabled} disabled{/if}{if item.selected} selected{/if}>{item.label}</option>{/loop}
 </select>
-<div class="upload-field-rules"><span><i class="bi bi-asterisk" aria-hidden="true"></i> Zorunlu seçim</span></div>
+</div>
+<details class="upload-category-help">
+<summary id="upload-category-help">Hangi kategorileri seçebilirim?</summary>
+<p>{if upload.is_edit}Mevcut kategoriyi koruyabilir veya alt kategorisi olmayan bir kategori seçebilirsin.{else}Oyunun alt kategorileri varsa uygun olanı seç. Alt kategorisi yoksa oyun kategorisini doğrudan seçebilirsin.{/if}</p>
+</details>
 </div>
 </div>
 </section>

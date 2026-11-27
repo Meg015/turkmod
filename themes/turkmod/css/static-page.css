@@ -3,7 +3,7 @@ html[data-public-theme="turkmod"] .static-page-view {
     width: 100%;
     max-width: none;
     margin: 0;
-    gap: 16px;
+    gap: var(--t-page-gap);
 }
 
 html[data-public-theme="turkmod"] .static-page-header {
@@ -56,9 +56,9 @@ html[data-public-theme="turkmod"] .static-page-header-copy {
 }
 
 html[data-public-theme="turkmod"] .static-page-header h1 {
-    margin: 5px 0 8px;
+    margin: var(--space-1) 0 var(--space-2);
     color: var(--t-text, var(--text));
-    font-size: clamp(1.45rem, 2.6vw, 2rem);
+    font-size: var(--t-page-title-size);
     font-weight: 700;
     line-height: 1.2;
     overflow-wrap: anywhere;
@@ -325,8 +325,6 @@ html[data-public-theme="turkmod"] .static-page-preview-banner {
 }
 
 @media (max-width: 720px) {
-    html[data-public-theme="turkmod"] .static-page-view { gap: 12px; }
-
     html[data-public-theme="turkmod"] .static-page-header {
         grid-template-columns: 44px minmax(0, 1fr);
         gap: 12px;
@@ -339,7 +337,6 @@ html[data-public-theme="turkmod"] .static-page-preview-banner {
         font-size: 1.1rem;
     }
 
-    html[data-public-theme="turkmod"] .static-page-header h1 { font-size: clamp(1.25rem, 7vw, 1.6rem); }
     html[data-public-theme="turkmod"] .static-page-content-panel { padding: 16px; }
 }
 

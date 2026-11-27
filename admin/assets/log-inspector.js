@@ -310,7 +310,7 @@
         document.querySelectorAll('.user-activity-feed').forEach((feed, index) => buildInspector(feed, activityRecords(feed), null, 100 + index));
         document.querySelectorAll('.logs-page, .user-activity-page').forEach((page) => {
             const hero = page.querySelector('.logs-page-hero');
-            const clear = page.querySelector('[data-clear-logs-open]');
+            const clear = page.querySelector('[data-clear-logs-open=""]');
             if (hero && clear) {
                 let actions = hero.querySelector('.admin-page-heading__actions');
                 if (!actions) {

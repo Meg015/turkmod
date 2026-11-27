@@ -8,6 +8,37 @@ use InvalidArgumentException;
 
 final class TopicFormRules
 {
+    /**
+     * @param list<array{id:int|string,parent_id:int|string|null}> $categories Visible categories in the upload menu.
+     * @return array<int,true>
+     */
+    public static function uploadableCategoryIds(array $categories): array
+    {
+        $categoryIds = [];
+        $parentIds = [];
+        foreach ($categories as $category) {
+            $categoryIds[(int) $category['id']] = true;
+            if ($category['parent_id'] !== null) {
+                $parentIds[(int) $category['parent_id']] = true;
+            }
+        }
+
+        return array_diff_key($categoryIds, $parentIds);
+    }
+
+    /** @param array<int,true> $uploadableIds */
+    public static function categoryId(mixed $value, array $uploadableIds, ?int $currentCategoryId = null): ?int
+    {
+        if (!is_string($value) && !is_int($value)) {
+            return null;
+        }
+        $id = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($id === false || (!isset($uploadableIds[$id]) && $id !== $currentCategoryId)) {
+            return null;
+        }
+        return $id;
+    }
+
     public static function downloadLines(array $input): string
     {
         if (array_key_exists('dl_url', $input)) {

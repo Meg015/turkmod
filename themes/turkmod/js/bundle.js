@@ -458,8 +458,7 @@ if (typeof module !== 'undefined' && module.exports) {
             event.preventDefault();
             const button = form.querySelector('button[type="submit"]');
             const topicId = form.dataset.topicId || button?.dataset.topicId;
-            const slug = form.action;
-            this.toggle({ button, topicId, fallbackUrl: slug });
+            this.toggle({ button, topicId });
         }
 
         handleClick(event) {
@@ -469,7 +468,7 @@ if (typeof module !== 'undefined' && module.exports) {
             this.toggle({ button, topicId: button.dataset.favoriteTopicId });
         }
 
-        async toggle({ button, topicId, fallbackUrl }) {
+        async toggle({ button, topicId }) {
             if (!button) return;
             topicId = String(topicId || getFavoriteTopicId(button) || '');
             const previous = optimistic.captureFavorite(button);
@@ -2829,8 +2828,19 @@ if (typeof module !== 'undefined' && module.exports) {
     'use strict';
 
     // Read config from the container's data attributes (set by PHP) or create fallback container
-    function getConfig() {
+    function getConfig(position) {
         var container = document.getElementById('toastContainer');
+        if (position === 'bottom-right' && (!container || !container.classList.contains('toast-pos-bottom-right') || container.classList.contains('is-hidden'))) {
+            var messageContainer = document.getElementById('messageToastContainer');
+            if (!messageContainer && document.body) {
+                messageContainer = document.createElement('div');
+                messageContainer.id = 'messageToastContainer';
+                messageContainer.className = 'topic-toast-container toast-pos-bottom-right';
+                messageContainer.setAttribute('aria-live', 'polite');
+                document.body.appendChild(messageContainer);
+            }
+            container = messageContainer;
+        }
         if (!container) {
             container = document.createElement('div');
             container.id = 'toastContainer';
@@ -2922,10 +2932,10 @@ if (typeof module !== 'undefined' && module.exports) {
     }
 
     window.showToast = function (message, type, duration) {
-        var cfg = getConfig();
+        var args = normalizeArgs(message, type, duration);
+        var cfg = getConfig(args.options.position);
         if (!cfg) return;
 
-        var args = normalizeArgs(message, type, duration);
         var options = args.options;
         var clickUrl = resolveSafeClickUrl(options.clickUrl);
         type = args.type;
@@ -4105,17 +4115,6 @@ window.switchTab = window.switchTab || function(button, tabId) {
 };
 
 document.addEventListener('DOMContentLoaded', function() {
-    document.querySelectorAll('img[data-fallback-src]').forEach(function(img) {
-        if (img.dataset.fallbackBound === '1') return;
-        img.dataset.fallbackBound = '1';
-        img.addEventListener('error', function() {
-            var fallback = img.getAttribute('data-fallback-src');
-            if (!fallback || img.src.endsWith(fallback)) return;
-            img.src = fallback;
-            img.classList.add('is-fallback-image');
-        });
-    });
-
     document.querySelectorAll('.category-item .subcategories').forEach(function(subcategories) {
         const item = subcategories.closest('.category-item');
         const toggle = item ? item.querySelector('.category-toggle') : null;

@@ -280,7 +280,7 @@
 .ui-admin-panel-title,
 .admin-ui-panel-title {
     margin: 0;
-    font-size: 1rem;
+    font-size: var(--font-size-base);
     line-height: 1.3;
     font-weight: 800;
 }
@@ -288,7 +288,7 @@
 .ui-admin-panel-subtitle,
 .admin-ui-panel-subtitle {
     color: var(--ui-admin-text-muted);
-    font-size: .82rem;
+    font-size: var(--font-size-sm);
     line-height: 1.45;
 }
 
@@ -306,7 +306,7 @@
 }
 
 .ui-admin-stat-grid {
-    gap: .85rem;
+    gap: var(--ui-admin-section-gap);
 }
 
 .ui-admin-stat-card,
@@ -344,7 +344,7 @@
 .ui-admin-stat-card .stat-label,
 .admin-stat-card .stat-label {
     color: var(--ui-admin-text-muted);
-    font-size: .76rem;
+    font-size: var(--font-size-xs);
     font-weight: 800;
     text-transform: uppercase;
 }
@@ -352,7 +352,7 @@
 .ui-admin-stat-card .stat-value,
 .admin-stat-card .stat-value {
     color: var(--ui-admin-text);
-    font-size: 1.25rem;
+    font-size: var(--font-size-xl);
     font-weight: 900;
     line-height: 1.15;
 }

@@ -124,21 +124,22 @@ try {
                 sendValidationError('Toplu e-posta worker kapalı. Gönderimi başlatmadan önce bu sekmedeki worker ayarını açın.');
             }
         }
-        $campaignId = $campaigns->saveDraft(
-            $connection,
-            $currentUserId,
-            (string) ($_POST['subject'] ?? ''),
-            (string) ($_POST['body_html'] ?? ''),
-            max(0, (int) ($_POST['campaign_id'] ?? 0))
-        );
+        $subject = (string) ($_POST['subject'] ?? '');
+        $body = (string) ($_POST['body_html'] ?? '');
+        $draftId = max(0, (int) ($_POST['campaign_id'] ?? 0));
         if ($action === 'save') {
+            $campaignId = $campaigns->saveDraft($connection, $currentUserId, $subject, $body, $draftId);
             $audit('bulk_email_draft_saved', $campaignId);
             sendSuccess('Toplu e-posta taslagi kaydedildi.', ['campaign' => $campaigns->progress($connection, $campaignId)]);
         }
-        $campaigns->beginPreparation($connection, $campaignId);
-        $campaigns->prepareRecipientChunk($connection, $campaignId, 1000);
-        $audit('bulk_email_campaign_started', $campaignId, ['eligible_count' => $campaigns->eligibleRecipientCount($connection)]);
-        sendSuccess('Kampanya kuyruğa alindi. Sayfayi kapatsaniz da gonderim devam eder.', ['campaign' => $campaigns->progress($connection, $campaignId)]);
+        $start = $campaigns->startCampaign($connection, $currentUserId, $subject, $body, $draftId);
+        $campaignId = $start['id'];
+        if ($start['started']) {
+            $campaigns->prepareRecipientChunk($connection, $campaignId, 1000);
+            $audit('bulk_email_campaign_started', $campaignId, ['eligible_count' => $campaigns->eligibleRecipientCount($connection)]);
+        }
+        $message = $start['started'] ? 'Kampanya kuyruğa alındı. Gönderim arka planda çalışır.' : 'Mevcut kampanya açıldı.';
+        sendSuccess($message, ['campaign' => $campaigns->progress($connection, $campaignId)]);
     }
 
     $campaignId = (int) ($_POST['campaign_id'] ?? 0);

@@ -17,8 +17,8 @@ final class BulkEmailWorkerService
         $this->campaigns ??= new BulkEmailCampaignService($this->content);
     }
 
-    /** @return array{locked:bool,prepared:int,selected:int,sent:int,failed:int,requeued:int,campaign_id:int,errors:list<string>} */
-    public function process(PDO $pdo, int $limit = 100, int $maxAttempts = 3, bool $dryRun = false, ?callable $sender = null): array
+    /** @return array{locked:bool,prepared:int,selected:int,sent:int,failed:int,unconfirmed:int,requeued:int,campaign_id:int,errors:list<string>} */
+    public function process(PDO $pdo, int $limit = 100, int $maxAttempts = 3, bool $dryRun = false, ?callable $sender = null, int $timeBudgetSeconds = 50): array
     {
         $this->campaigns->requireSchema($pdo);
         $limit = max(1, min(200, $limit));
@@ -29,11 +29,23 @@ final class BulkEmailWorkerService
             'selected' => 0,
             'sent' => 0,
             'failed' => 0,
+            'unconfirmed' => 0,
             'requeued' => 0,
             'campaign_id' => 0,
             'errors' => [],
         ];
 
+        if ($dryRun) {
+            $preparingId = $this->campaigns->nextPreparingCampaignId($pdo);
+            $campaign = $preparingId > 0 ? null : $this->selectCampaign($pdo);
+            $result['campaign_id'] = $preparingId ?: (int) ($campaign['id'] ?? 0);
+            if ($campaign) {
+                $result['selected'] = count($this->pendingBatch($pdo, $result['campaign_id'], $limit));
+            }
+            return $result;
+        }
+
+        $deadline = hrtime(true) + $timeBudgetSeconds * 1_000_000_000;
         $lockStmt = $pdo->query("SELECT GET_LOCK('bulk_email_campaign_worker', 0)");
         if (!$lockStmt || (int) $lockStmt->fetchColumn() !== 1) {
             $result['locked'] = true;
@@ -41,7 +53,10 @@ final class BulkEmailWorkerService
         }
 
         try {
-            $this->recoverStaleLocks($pdo, $maxAttempts);
+            $result['unconfirmed'] = $this->recoverInterruptedRecipients($pdo);
+            if ($result['unconfirmed'] > 0) {
+                $result['errors'][] = 'Önceki çalışmada sonucu doğrulanamayan alıcılar tekrar gönderilmedi.';
+            }
 
             $preparingId = $this->campaigns->nextPreparingCampaignId($pdo);
             if ($preparingId > 0) {
@@ -59,37 +74,45 @@ final class BulkEmailWorkerService
             }
             $campaignId = (int) $campaign['id'];
             $result['campaign_id'] = $campaignId;
-            $token = bin2hex(random_bytes(24));
-            $rows = $this->claimBatch($pdo, $campaignId, $limit, $token);
-            $result['selected'] = count($rows);
-            if ($dryRun) {
-                $this->releaseClaim($pdo, $token);
-                return $result;
+            $update = $pdo->prepare("UPDATE bulk_email_campaigns
+                SET status = 'sending', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
+                WHERE id = ? AND status = 'queued'");
+            if ($campaign['status'] === 'queued') {
+                $update->execute([$campaignId]);
+                if ($update->rowCount() !== 1) {
+                    return $result;
+                }
             }
 
+            $token = bin2hex(random_bytes(24));
+            $rows = $this->pendingBatch($pdo, $campaignId, $limit);
+            $result['selected'] = count($rows);
+
             foreach ($rows as $row) {
+                if (hrtime(true) >= $deadline) {
+                    break;
+                }
                 $recipientId = (int) $row['id'];
-                $currentStatus = $this->campaignStatus($pdo, $campaignId);
-                if ($currentStatus !== 'sending') {
-                    $targetStatus = $currentStatus === 'cancelled' ? 'cancelled' : 'pending';
-                    $stmt = $pdo->prepare('UPDATE bulk_email_recipients SET status = ?, lock_token = NULL, locked_at = NULL, available_at = NOW(), updated_at = NOW() WHERE id = ? AND lock_token = ?');
-                    $stmt->execute([$targetStatus, $recipientId, $token]);
-                    $result['requeued']++;
+                if (!$this->startRecipient($pdo, $recipientId, $campaignId, $token)) {
                     continue;
                 }
 
                 $ok = false;
                 $error = '';
+                $mailResult = [];
+                $subject = (string) $campaign['subject_template'];
+                $body = (string) $campaign['body_html_template'];
+                $attempt = (int) $row['attempt_count'] + 1;
                 try {
                     $payload = $this->content->recipientPayload($row);
                     if ($sender) {
-                        $message = $this->content->render((string) $row['subject_template'], (string) $row['body_html_template'], $payload);
+                        $message = $this->content->render($subject, $body, $payload);
                         $ok = (bool) $sender($row, $message);
                     } else {
                         $ok = $this->content->send(
                             (string) $row['recipient_email'],
-                            (string) $row['subject_template'],
-                            (string) $row['body_html_template'],
+                            $subject,
+                            $body,
                             $payload,
                             [
                                 'source' => 'bulk_email',
@@ -97,12 +120,14 @@ final class BulkEmailWorkerService
                                 'queue_id' => $recipientId,
                                 'user_id' => (int) ($row['user_id'] ?? 0),
                                 'recipient_name' => (string) $row['recipient_username'],
+                                'attempt_no' => $attempt,
+                                'max_attempts' => $maxAttempts,
                             ]
                         );
                     }
-                    if (!$ok && function_exists('appLastMailResult')) {
+                    if (!$ok && !$sender && function_exists('appLastMailResult')) {
                         $mailResult = appLastMailResult();
-                        $error = trim((string) ($mailResult['error'] ?? $mailResult['smtp_response'] ?? ''));
+                        $error = trim((string) ($mailResult['error'] ?? '')) ?: trim((string) ($mailResult['smtp_response'] ?? ''));
                     }
                 } catch (Throwable $e) {
                     $error = $e->getMessage();
@@ -111,27 +136,45 @@ final class BulkEmailWorkerService
                     }
                 }
 
-                $attempt = (int) $row['attempt_count'] + 1;
                 if ($ok) {
                     $stmt = $pdo->prepare("UPDATE bulk_email_recipients
-                        SET status = 'sent', attempt_count = ?, sent_at = NOW(), last_error = NULL,
+                        SET status = 'sent', sent_at = NOW(), last_error = NULL,
                             lock_token = NULL, locked_at = NULL, updated_at = NOW()
                         WHERE id = ? AND status = 'processing' AND lock_token = ?");
-                    $stmt->execute([$attempt, $recipientId, $token]);
-                    $result['sent']++;
+                    $stmt->execute([$recipientId, $token]);
+                    $result['sent'] += $stmt->rowCount();
                     continue;
                 }
 
                 $error = trim(preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]+/', '', $error) ?? '');
-                $error = mb_substr($error !== '' ? $error : 'E-posta servisi false sonucu dondurdu.', 0, 1000, 'UTF-8');
-                $terminal = $attempt >= $maxAttempts;
-                $availableAt = date('Y-m-d H:i:s', time() + $this->retryDelaySeconds($attempt));
-                $stmt = $pdo->prepare("UPDATE bulk_email_recipients
-                    SET status = ?, attempt_count = ?, available_at = ?, last_error = ?,
-                        lock_token = NULL, locked_at = NULL, updated_at = NOW()
-                    WHERE id = ? AND status = 'processing' AND lock_token = ?");
-                $stmt->execute([$terminal ? 'failed' : 'pending', $attempt, $availableAt, $error, $recipientId, $token]);
-                if ($terminal) {
+                $unconfirmed = !empty($mailResult['delivery_unconfirmed']);
+                $code = (int) ($mailResult['smtp_code'] ?? 0);
+                $terminal = $attempt >= $maxAttempts || ($code >= 500 && $code <= 599);
+                $status = $unconfirmed ? 'unconfirmed' : ($terminal ? 'failed' : 'pending');
+                $error = $error !== '' ? $error : 'E-posta servisi gönderimi tamamlayamadı.';
+                if ($unconfirmed) {
+                    $error = 'SMTP kabulü doğrulanamadı. ' . $error;
+                }
+                $error = mb_substr($error, 0, 1000, 'UTF-8');
+                $stmt = $pdo->prepare("UPDATE bulk_email_recipients r
+                    INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
+                    SET r.status = ?,
+                        r.available_at = TIMESTAMPADD(SECOND, ?, NOW()), r.last_error = ?,
+                        r.lock_token = NULL, r.locked_at = NULL, r.updated_at = NOW()
+                    WHERE r.id = ? AND r.status = 'processing' AND r.lock_token = ?
+                        AND (? <> 'pending' OR c.status <> 'cancelled')");
+                $stmt->execute([$status, $this->retryDelaySeconds($attempt), $error, $recipientId, $token, $status]);
+                if ($stmt->rowCount() === 0) {
+                    $cancelled = $pdo->prepare("UPDATE bulk_email_recipients
+                        SET status = 'cancelled', lock_token = NULL, locked_at = NULL, updated_at = NOW()
+                        WHERE id = ? AND status = 'processing' AND lock_token = ?");
+                    $cancelled->execute([$recipientId, $token]);
+                    continue;
+                }
+                if ($unconfirmed) {
+                    $result['unconfirmed']++;
+                    $result['errors'][] = '#' . $recipientId . ': ' . $error;
+                } elseif ($terminal) {
                     $result['failed']++;
                     $result['errors'][] = '#' . $recipientId . ': ' . $error;
                 } else {
@@ -149,28 +192,21 @@ final class BulkEmailWorkerService
         }
     }
 
-    private function recoverStaleLocks(PDO $pdo, int $maxAttempts): void
+    private function recoverInterruptedRecipients(PDO $pdo): int
     {
-        $stmt = $pdo->prepare("UPDATE bulk_email_recipients r
-            INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
-            SET r.status = CASE
-                    WHEN c.status = 'cancelled' THEN 'cancelled'
-                    WHEN r.attempt_count + 1 >= ? THEN 'failed'
-                    ELSE 'pending'
-                END,
-                r.attempt_count = r.attempt_count + 1,
-                r.last_error = CASE
-                    WHEN c.status = 'cancelled' THEN r.last_error
-                    ELSE 'Worker zaman asimi: sonuc kesinlestirilemedi.'
-                END,
-                r.available_at = DATE_ADD(NOW(), INTERVAL 5 MINUTE),
-                r.lock_token = NULL,
-                r.locked_at = NULL,
-                r.updated_at = NOW()
-            WHERE r.status = 'processing'
-              AND r.locked_at IS NOT NULL
-              AND r.locked_at < DATE_SUB(NOW(), INTERVAL 20 MINUTE)");
-        $stmt->execute([$maxAttempts]);
+        // The named worker lock guarantees a previous worker no longer owns these rows.
+        $campaignIds = $pdo->query("SELECT DISTINCT campaign_id FROM bulk_email_recipients WHERE status = 'processing'")->fetchAll(PDO::FETCH_COLUMN);
+        $stmt = $pdo->prepare("UPDATE bulk_email_recipients
+            SET status = 'unconfirmed', last_error = 'Worker kesildi. SMTP kabulü doğrulanamadı.',
+                lock_token = NULL, locked_at = NULL, updated_at = NOW()
+            WHERE campaign_id = ? AND status = 'processing'");
+        $recovered = 0;
+        foreach ($campaignIds as $campaignId) {
+            $stmt->execute([(int) $campaignId]);
+            $recovered += $stmt->rowCount();
+            $this->campaigns->reconcile($pdo, (int) $campaignId);
+        }
+        return $recovered;
     }
 
     private function selectCampaign(PDO $pdo): ?array
@@ -182,73 +218,43 @@ final class BulkEmailWorkerService
         }
 
         $stmt = $pdo->query("SELECT * FROM bulk_email_campaigns WHERE status = 'queued' ORDER BY id ASC LIMIT 1");
-        $campaign = $stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : false;
-        if (!$campaign) {
-            return null;
-        }
-        $update = $pdo->prepare("UPDATE bulk_email_campaigns
-            SET status = 'sending', started_at = COALESCE(started_at, NOW()), updated_at = NOW()
-            WHERE id = ? AND status = 'queued'");
-        $update->execute([(int) $campaign['id']]);
-        if ($update->rowCount() !== 1) {
-            return null;
-        }
-        $campaign['status'] = 'sending';
-        return $campaign;
+        return ($stmt ? $stmt->fetch(PDO::FETCH_ASSOC) : false) ?: null;
     }
 
     /** @return list<array<string,mixed>> */
-    private function claimBatch(PDO $pdo, int $campaignId, int $limit, string $token): array
+    private function pendingBatch(PDO $pdo, int $campaignId, int $limit): array
     {
-        $pdo->beginTransaction();
-        try {
-            $stmt = $pdo->prepare("SELECT id FROM bulk_email_recipients
-                WHERE campaign_id = ? AND status = 'pending' AND (available_at IS NULL OR available_at <= NOW())
-                ORDER BY id ASC LIMIT ? FOR UPDATE");
-            $stmt->bindValue(1, $campaignId, PDO::PARAM_INT);
-            $stmt->bindValue(2, $limit, PDO::PARAM_INT);
-            $stmt->execute();
-            $ids = array_map('intval', $stmt->fetchAll(PDO::FETCH_COLUMN) ?: []);
-            if ($ids === []) {
-                $pdo->commit();
-                $this->campaigns->reconcile($pdo, $campaignId);
-                return [];
-            }
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
-            $update = $pdo->prepare("UPDATE bulk_email_recipients
-                SET status = 'processing', lock_token = ?, locked_at = NOW(), updated_at = NOW()
-                WHERE id IN ({$placeholders}) AND status = 'pending'");
-            $update->execute(array_merge([$token], $ids));
-            $pdo->commit();
+        $stmt = $pdo->prepare("SELECT * FROM bulk_email_recipients
+            WHERE campaign_id = ? AND status = 'pending' AND (available_at IS NULL OR available_at <= NOW())
+            ORDER BY id ASC LIMIT ?");
+        $stmt->bindValue(1, $campaignId, PDO::PARAM_INT);
+        $stmt->bindValue(2, $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 
-            $rows = $pdo->prepare("SELECT r.*, c.subject_template, c.body_html_template
-                FROM bulk_email_recipients r
-                INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
-                WHERE r.lock_token = ? AND r.status = 'processing'
-                ORDER BY r.id ASC");
-            $rows->execute([$token]);
-            return $rows->fetchAll(PDO::FETCH_ASSOC) ?: [];
-        } catch (Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
+    private function startRecipient(PDO $pdo, int $recipientId, int $campaignId, string $token): bool
+    {
+        $eligibleUser = "u.id = r.user_id AND u.status = 'active' AND COALESCE(u.is_banned, 0) = 0
+            AND u.deleted_at IS NULL AND TRIM(u.email) = r.recipient_email";
+        $stmt = $pdo->prepare("UPDATE bulk_email_recipients r
+            INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
+            INNER JOIN users u ON {$eligibleUser}
+            SET r.status = 'processing', r.attempt_count = r.attempt_count + 1,
+                r.lock_token = ?, r.locked_at = NOW(), r.updated_at = NOW()
+            WHERE r.id = ? AND c.id = ? AND c.status = 'sending' AND r.status = 'pending'");
+        $stmt->execute([$token, $recipientId, $campaignId]);
+        if ($stmt->rowCount() === 1) {
+            return true;
         }
-    }
 
-    private function releaseClaim(PDO $pdo, string $token): void
-    {
-        $stmt = $pdo->prepare("UPDATE bulk_email_recipients
-            SET status = 'pending', lock_token = NULL, locked_at = NULL, updated_at = NOW()
-            WHERE lock_token = ? AND status = 'processing'");
-        $stmt->execute([$token]);
-    }
-
-    private function campaignStatus(PDO $pdo, int $campaignId): string
-    {
-        $stmt = $pdo->prepare('SELECT status FROM bulk_email_campaigns WHERE id = ?');
-        $stmt->execute([$campaignId]);
-        return (string) $stmt->fetchColumn();
+        $skip = $pdo->prepare("UPDATE bulk_email_recipients r
+            INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
+            LEFT JOIN users u ON {$eligibleUser}
+            SET r.status = 'cancelled', r.last_error = 'Alıcının hesabı veya e-posta adresi değişti.', r.updated_at = NOW()
+            WHERE r.id = ? AND c.id = ? AND c.status = 'sending' AND r.status = 'pending' AND u.id IS NULL");
+        $skip->execute([$recipientId, $campaignId]);
+        return false;
     }
 
     private function retryDelaySeconds(int $attempt): int

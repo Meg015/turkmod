@@ -21,7 +21,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
     $authorTopic = trim($_POST['author_topic'] ?? '');
     $topicVersion = trim($_POST['topic_version'] ?? '');
-    $categoryId = (int) ($_POST['category_id'] ?? 0);
+    $categoryId = filter_var($_POST['category_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     $status = trim($_POST['status'] ?? 'draft');
     if (!in_array($status, ['draft', 'published'], true)) {
         $status = 'draft';
@@ -29,11 +29,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     $downloadLines = trim($_POST['download_lines'] ?? '');
     $videoUrl = trim($_POST['topic_video_url'] ?? '');
 
-    if ($pdo && $categoryId <= 0) {
-        $categoryId = ensureDefaultCategory($pdo);
-    }
-
-    if ($pdo && $title !== '' && $content !== '' && $categoryId > 0) {
+    if ($pdo && $title !== '' && $content !== '' && $categoryId !== false) {
         $slug = generateUniqueSlug($pdo, $title, 'topics');
 
         try {
@@ -139,6 +135,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
 $errorMsg = get_flash('error');
 require_once __DIR__ . '/header.php';
 ?>
+<?= adminRenderFlashAlerts(null, $errorMsg) ?>
 <?= adminRenderPageHero('bi-plus-circle', 'İçerik yönetimi', $pageTitle, 'Yeni içeriğin başlık, görsel, kategori ve yayın bilgilerini hazırlayın.', [
     ['href' => 'topics.php', 'label' => 'Konulara dön', 'icon' => 'bi-arrow-left'],
 ]) ?>
@@ -170,6 +167,7 @@ require_once __DIR__ . '/header.php';
                 <div>
                     <label class="ui-admin-form-label">Kategori</label>
                     <select name="category_id" class="ui-admin-form-select" required>
+                        <option value=""><?= $categoryOptions === [] ? 'Seçilebilir kategori bulunamadı' : 'Kategori seçin' ?></option>
                         <?php foreach ($categoryOptions as $category): ?>
                             <option value="<?= (int) $category['id'] ?>"><?= str_repeat('— ', (int) ($category['depth'] ?? 0)) . htmlspecialchars((string) $category['name']) ?></option>
                         <?php endforeach; ?>

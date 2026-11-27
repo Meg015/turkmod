@@ -17,7 +17,7 @@
     --topics-font-meta: .82rem;
     --topics-font-small: var(--font-size-xs, .75rem);
     font-size: var(--topics-font-body);
-    gap: 1.2rem;
+    gap: var(--ui-admin-section-gap);
     min-width: 0;
 }
 html[data-theme="dark"] .topics-page, html[data-theme-mode="dark"] .topics-page {

@@ -40,8 +40,6 @@ $leaderboardThemeShellSettings['footer_brand_text'] = trim((string) ($leaderboar
     ? (string) $leaderboardThemeShellSettings['footer_brand_text']
     : 'TurkMod';
 $leaderboardThemeShellSettings['menu_items'] = "Anasayfa|/index.php|bi-house\nKategoriler|{category_list}|bi-grid";
-$leaderboardThemeShellSettings['footer_nav_links'] = "Ana sayfa|{base_url}/index.php\nKategoriler|{base_url}/kategoriler";
-$leaderboardThemeShellSettings['footer_copyright'] = '&copy; {current_year}. <a href="{base_url}/index.php" class="site-footer-brand-link">{site_name}</a> - Tüm hakları saklıdır.';
 $__leaderboardThemeShellSettings = $leaderboardThemeShellSettings;
 $GLOBALS['_lay'] = $__leaderboardThemeShellSettings;
 $_lay = $__leaderboardThemeShellSettings;

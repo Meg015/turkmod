@@ -102,12 +102,24 @@ $adminStyleBridge = $adminAccentColor !== ''
     <meta name="color-scheme" content="light dark">
     <meta name="csrf-token" content="<?= htmlspecialchars(csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <meta name="app-base-uri" content="<?= htmlspecialchars($baseUri, ENT_QUOTES, 'UTF-8') ?>">
+    <?php $adminRealtimeUserId = (int) ($_SESSION['_auth_user_id'] ?? 0); ?>
+    <?php if ($adminRealtimeUserId > 0 && empty($notificationDrawerMode)): ?>
+    <meta name="app-realtime-user-id" content="<?= $adminRealtimeUserId ?>">
+    <meta name="app-realtime-endpoint" content="<?= htmlspecialchars(\App\Core\Realtime\WebSocketConfig::publicEndpoint(), ENT_QUOTES, 'UTF-8') ?>">
+    <meta name="app-realtime-messages-only" content="1">
+    <?php endif; ?>
     <title><?= htmlspecialchars($pageTitle) ?> - <?= htmlspecialchars($adminSiteName) ?> Admin</title>
     <link rel="icon" href="<?= $baseUri ?>/assets/favicon.svg" type="image/svg+xml">
     <script src="<?= asset_url('admin/assets/admin-ui.js', $baseUri) ?>"></script>
     <script src="<?= asset_url('assets/js/ui-foundation.js', $baseUri) ?>" defer></script>
+    <?php if ($adminRealtimeUserId > 0 && empty($notificationDrawerMode)): ?>
+    <script src="<?= asset_url('assets/js/public-api.js', $baseUri) ?>" defer></script>
+    <script src="<?= asset_url('assets/js/public-topbar-realtime.js', $baseUri) ?>" defer></script>
+    <?php endif; ?>
     <link rel="stylesheet" href="<?= asset_url('assets/css/roboto-local.css', $baseUri) ?>">
+    <?php if (!isset($eventsAdminAssets)): ?>
     <link href="https://cdn.jsdelivr.net/npm/quill@1.3.7/dist/quill.snow.css" rel="stylesheet" integrity="sha384-cPa8kzsYWhqpAfWOLWYIw3V0BhPi/m3lrd8tBTPxr2NrYCHRVZ7xy1cEoRGOM/03" crossorigin="anonymous">
+    <?php endif; ?>
     <?php
     // Sayfa bazında conditional asset yüklemeleri için route map kontrolü
     $isMediaManagerPage = str_contains($_SERVER['SCRIPT_NAME'], 'admin/media-manager.php');
@@ -156,7 +168,15 @@ $adminStyleBridge = $adminAccentColor !== ''
     <link rel="stylesheet" href="<?= asset_url('admin/assets/page-heading.css', $baseUri) ?>">
     <link rel="stylesheet" href="<?= asset_url('admin/assets/empty-state.css', $baseUri) ?>">
     <script src="<?= asset_url('admin/assets/empty-state.js', $baseUri) ?>"></script>
+    <?php if (!empty($eventsAdminAssets['css'])): ?>
+    <link rel="stylesheet" href="<?= $eventsAdminAssets['css'] ?>">
+    <?php endif; ?>
+    <?php if (!empty($eventsAdminAssets['js'])): ?>
+    <script src="<?= $eventsAdminAssets['js'] ?>" defer></script>
+    <?php endif; ?>
+    <?php if (!isset($eventsAdminAssets)): ?>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js" integrity="sha384-JUh163oCRItcbPme8pYnROHQMC6fNKTBWtRG3I3I0erJkzNgL7uxKlNwcrcFKeqF" crossorigin="anonymous"></script>
+    <?php endif; ?>
 </head>
 <body<?= $isLogWorkspacePage || !empty($notificationDrawerMode) ? ' class="' . ($isLogWorkspacePage ? 'admin-log-workspace-page ' : '') . (!empty($notificationDrawerMode) ? 'notification-editor-frame' : '') . '"' : '' ?>>
     <?= adminRenderEmptyStateTemplate() ?>

@@ -1,4 +1,4 @@
-<div class="home vstack gap-4">
+<div class="home ui-stack">
 <h1 class="visually-hidden">{page_title}</h1>
 {if sort_options}
 <section class="card card-body ui-theme-home-toolbar ui-panel ui-panel__body">

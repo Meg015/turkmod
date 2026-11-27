@@ -10626,7 +10626,7 @@ html[data-public-theme="turkmod"] .notifications-hero h1 {
 
     margin: 0;
 
-    font-size: clamp(1.8rem, 3vw, 2.6rem);
+    font-size: var(--t-page-title-size);
 
     line-height: var(--line-height-tight, 1.25);
 
@@ -10720,7 +10720,7 @@ html[data-public-theme="turkmod"] .notifications-alert {
 
     align-items: flex-start;
 
-    margin: var(--space-5, 1.25rem) 0 0;
+    margin: 0;
 
     padding: var(--space-4, 1rem);
 
@@ -10775,8 +10775,6 @@ html[data-public-theme="turkmod"] .notifications-workspace {
     gap: var(--space-6, 1.5rem);
 
     align-items: start;
-
-    margin-top: var(--space-6, 1.5rem);
 
 }
 
@@ -12672,7 +12670,7 @@ html[data-public-theme="turkmod"] .notifications-empty-actions a:hover {
 
 html[data-public-theme="turkmod"] .notifications-shell {
 
-    margin-top: var(--space-5) !important;
+    margin-block: 0 !important;
 
 }
 
@@ -12714,7 +12712,7 @@ html[data-public-theme="turkmod"] .notifications-workspace {
 
     grid-template-columns: minmax(0, .32fr) minmax(0, 1fr) !important;
 
-    gap: var(--space-5) !important;
+    gap: var(--t-page-gap) !important;
 
 }
 
@@ -29196,7 +29194,7 @@ html[data-public-theme="turkmod"] .topic-search-info p {
 
 html[data-public-theme="turkmod"] .topic-pagination {
 
-    margin-top: 2rem;
+    margin-block: 0;
 
     display: flex;
 
@@ -101858,18 +101856,11 @@ html[data-theme="dark"] .topic-info-label i {
 
 
 
-.topic-list-fallback-image,
-
-.is-fallback-image {
-
+.topic-list-fallback-image {
     object-fit: contain !important;
-
     padding: 1rem;
-
     background: color-mix(in srgb, var(--surface, #fff) 88%, var(--primary, #8b1538) 5%);
-
 }
-
 
 
 .auth-form-options {
@@ -146807,9 +146798,9 @@ html[data-public-theme="turkmod"] .ui-theme-topic-title-card h1 {
 
   max-width: 740px;
 
-  font-size: clamp(1.18rem, 1.45vw, 1.58rem) !important;
+  font-size: var(--font-size-xl) !important;
 
-  line-height: 1.18 !important;
+  line-height: var(--line-height-tight) !important;
 
 }
 
@@ -147109,9 +147100,9 @@ html[data-public-theme="turkmod"] body.public-page-category .ui-theme-category-h
 
 html[data-public-theme="turkmod"] body.public-page-category .ui-theme-category-hero h1 {
 
-  font-size: 1.34rem !important;
+  font-size: var(--t-page-title-size) !important;
 
-  line-height: 1.16 !important;
+  line-height: var(--line-height-tight) !important;
 
 }
 
@@ -147169,11 +147160,9 @@ html[data-public-theme="turkmod"] body.public-page-category .ui-theme-category-p
 
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
 
-  align-items: start;
+  align-items: stretch;
 
-  row-gap: var(--t-page-gap) !important;
-
-  column-gap: calc(var(--t-page-gap) + 6px) !important;
+  gap: var(--t-page-gap) !important;
 
   column-count: initial !important;
 
@@ -147192,6 +147181,8 @@ html[data-public-theme="turkmod"] body.public-page-category .ui-theme-category-f
   margin: 0 !important;
 
   grid-template-rows: auto auto;
+
+  align-content: start;
 
   overflow: hidden;
 
@@ -147639,7 +147630,9 @@ html[data-public-theme="turkmod"] {
 
   --ui-theme-space-xl: 22px;
 
-  --ui-theme-page-gap: 12px;
+  --ui-theme-page-gap: var(--space-3);
+
+  --t-page-title-size: var(--font-size-2xl);
 
   --ui-theme-panel-pad: 14px;
 
@@ -147693,7 +147686,7 @@ html[data-public-theme="turkmod"][data-theme="dark"] {
 
   html[data-public-theme="turkmod"] {
 
-    --ui-theme-page-gap: 10px;
+    --t-page-title-size: var(--font-size-xl);
 
     --ui-theme-panel-pad: 12px;
 
@@ -150287,7 +150280,7 @@ html[data-public-theme="turkmod"] .topic-grid.topic-grid--list {
 
   grid-template-columns: minmax(0, 1fr) !important;
 
-  gap: 14px !important;
+  gap: var(--t-page-gap) !important;
 
   align-items: stretch !important;
 
@@ -150663,7 +150656,7 @@ html[data-public-theme="turkmod"] .ui-theme-topic-card.topic-card .ui-theme-topi
 
   color: var(--ptc-text) !important;
 
-  font-size: clamp(1.02rem, 1.08vw, 1.16rem) !important;
+  font-size: var(--font-size-base) !important;
 
   font-weight: 800 !important;
 
@@ -151054,16 +151047,6 @@ html[data-public-theme="turkmod"][data-theme="dark"] .ui-theme-topic-card.topic-
 
 
 @media (max-width: 767.98px) {
-
-  html[data-public-theme="turkmod"] .topic-grid[data-topic-list-container],
-
-  html[data-public-theme="turkmod"] .topic-grid.topic-grid--list {
-
-    gap: 14px !important;
-
-  }
-
-
 
   html[data-public-theme="turkmod"] .ui-theme-topic-card.topic-card {
 
@@ -151971,16 +151954,38 @@ html[data-public-theme="turkmod"] .profile-quick-access {
 
 html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .ui-theme-sidebar-widget {
 
-  margin-bottom: 1rem;
+  margin-block: 0;
 
 }
 
+html[data-public-theme="turkmod"] .home.ui-stack,
+html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .offcanvas-body,
+html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .ui-theme-sidebar-grid {
+  gap: var(--t-page-gap);
+}
 
+html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .offcanvas-body {
+  display: flex !important;
+  flex-direction: column;
+}
 
-html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .ui-theme-sidebar-widget:last-child {
+html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .ui-theme-sidebar-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+  --bs-gutter-x: 0;
+  --bs-gutter-y: 0;
+}
 
-  margin-bottom: 0;
+html[data-public-theme="turkmod"] .ui-theme-sidebar-grid > :is(.col-sm-6, .col-lg-12) {
+  min-width: 0;
+  width: auto;
+}
 
+@media (min-width: 576px) and (max-width: 991.98px) {
+  html[data-public-theme="turkmod"] .ui-theme-sidebar-builder .ui-theme-sidebar-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 
@@ -152845,7 +152850,7 @@ html[data-public-theme="turkmod"] .ui-theme-auth-support h2 {
 
 html[data-public-theme="turkmod"] .ui-theme-auth-header h1 {
 
-    font-size: var(--font-size-3xl);
+    font-size: var(--t-page-title-size);
 
     line-height: var(--line-height-tight);
 
@@ -152873,7 +152878,7 @@ html[data-public-theme="turkmod"] .ui-theme-auth-support h2 {
 
     margin-bottom: var(--space-6);
 
-    font-size: var(--font-size-xl);
+    font-size: var(--font-size-lg);
 
     line-height: var(--line-height-snug);
 
@@ -153746,12 +153751,6 @@ html[data-public-theme="turkmod"] .ui-theme-auth .auth-password-rules .is-met i 
     }
 
 
-
-    html[data-public-theme="turkmod"] .ui-theme-auth-header h1 {
-
-        font-size: var(--font-size-2xl);
-
-    }
 
 
 

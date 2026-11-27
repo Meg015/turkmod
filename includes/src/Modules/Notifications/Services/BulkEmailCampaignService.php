@@ -59,7 +59,7 @@ final class BulkEmailCampaignService
         $stmt = $pdo->query("SELECT
                 COALESCE(SUM(CASE WHEN r.status = 'pending' THEN 1 ELSE 0 END), 0) AS pending_count,
                 COALESCE(SUM(CASE WHEN r.status = 'processing' THEN 1 ELSE 0 END), 0) AS processing_count,
-                COALESCE(SUM(CASE WHEN r.status = 'failed' THEN 1 ELSE 0 END), 0) AS failed_count
+                COALESCE(SUM(CASE WHEN r.status IN ('failed', 'unconfirmed') THEN 1 ELSE 0 END), 0) AS failed_count
             FROM bulk_email_recipients r
             INNER JOIN bulk_email_campaigns c ON c.id = r.campaign_id
             WHERE c.status IN ('preparing', 'queued', 'sending', 'paused')");
@@ -110,7 +110,49 @@ final class BulkEmailCampaignService
     {
         $this->requireSchema($pdo);
         $validated = $this->content->validateAndSanitize($subject, $bodyHtml);
+        return $this->storeDraft($pdo, $creatorId, $validated, $campaignId);
+    }
 
+    /** @return array{id:int,started:bool} */
+    public function startCampaign(PDO $pdo, int $creatorId, string $subject, string $bodyHtml, int $campaignId = 0): array
+    {
+        $this->requireSchema($pdo);
+        $validated = $this->content->validateAndSanitize($subject, $bodyHtml);
+        if ((int) $pdo->query("SELECT GET_LOCK('bulk_email_campaign_start', 3)")->fetchColumn() !== 1) {
+            throw new RuntimeException('Başka bir kampanya başlatılıyor. Birkaç saniye sonra tekrar deneyin.');
+        }
+        try {
+            if ($campaignId > 0) {
+                $campaign = $this->find($pdo, $campaignId);
+                if ($campaign && $campaign['status'] !== 'draft') {
+                    if ($campaign['subject_template'] !== $validated['subject'] || $campaign['body_html_template'] !== $validated['body_html']) {
+                        throw new RuntimeException('Başlatılmış kampanyanın içeriği değiştirilemez.');
+                    }
+                    return ['id' => $campaignId, 'started' => false];
+                }
+            }
+
+            $existing = $pdo->prepare("SELECT id FROM bulk_email_campaigns
+                WHERE status IN ('preparing','queued','sending','paused')
+                    AND BINARY subject_template = BINARY ? AND BINARY body_html_template = BINARY ?
+                ORDER BY id LIMIT 1");
+            $existing->execute([$validated['subject'], $validated['body_html']]);
+            $existingId = (int) $existing->fetchColumn();
+            if ($existingId > 0) {
+                return ['id' => $existingId, 'started' => false];
+            }
+
+            $campaignId = $this->storeDraft($pdo, $creatorId, $validated, $campaignId);
+            $this->beginPreparation($pdo, $campaignId);
+            return ['id' => $campaignId, 'started' => true];
+        } finally {
+            $pdo->query("SELECT RELEASE_LOCK('bulk_email_campaign_start')");
+        }
+    }
+
+    /** @param array{subject:string,body_html:string} $validated */
+    private function storeDraft(PDO $pdo, int $creatorId, array $validated, int $campaignId): int
+    {
         if ($campaignId > 0) {
             $campaign = $this->find($pdo, $campaignId);
             if (!$campaign || (string) $campaign['status'] !== 'draft') {
@@ -217,15 +259,13 @@ final class BulkEmailCampaignService
                 $countStmt = $pdo->prepare('SELECT COUNT(*) FROM bulk_email_recipients WHERE campaign_id = ?');
                 $countStmt->execute([$campaignId]);
                 $recipientTotal = (int) $countStmt->fetchColumn();
-                if ($recipientTotal <= 0) {
-                    throw new RuntimeException('Gonderime uygun gecerli e-posta adresi bulunamadi.');
-                }
+                $status = $recipientTotal > 0 ? 'queued' : 'completed';
                 $update = $pdo->prepare("UPDATE bulk_email_campaigns
-                    SET snapshot_after_user_id = ?, snapshot_completed_at = NOW(), status = 'queued',
+                    SET snapshot_after_user_id = ?, snapshot_completed_at = NOW(), status = ?,
+                        completed_at = CASE WHEN ? = 0 THEN NOW() ELSE NULL END,
                         recipient_total = ?, pending_count = ?, updated_at = NOW()
                     WHERE id = ? AND status = 'preparing'");
-                $update->execute([$lastUserId, $recipientTotal, $recipientTotal, $campaignId]);
-                $status = 'queued';
+                $update->execute([$lastUserId, $status, $recipientTotal, $recipientTotal, $recipientTotal, $campaignId]);
             } else {
                 $update = $pdo->prepare('UPDATE bulk_email_campaigns SET snapshot_after_user_id = ?, updated_at = NOW() WHERE id = ? AND status = ?');
                 $update->execute([$lastUserId, $campaignId, 'preparing']);
@@ -318,7 +358,9 @@ final class BulkEmailCampaignService
             if ($stmt->rowCount() <= 0) {
                 throw new RuntimeException('Yeniden denenecek basarisiz alici bulunamadi.');
             }
-            $update = $pdo->prepare("UPDATE bulk_email_campaigns SET status = 'queued', completed_at = NULL, updated_at = NOW() WHERE id = ?");
+            $update = $pdo->prepare("UPDATE bulk_email_campaigns
+                SET status = CASE WHEN status = 'completed' THEN 'queued' ELSE status END, completed_at = NULL, updated_at = NOW()
+                WHERE id = ?");
             $update->execute([$campaignId]);
             $pdo->commit();
         } catch (Throwable $e) {
@@ -333,37 +375,47 @@ final class BulkEmailCampaignService
 
     public function reconcile(PDO $pdo, int $campaignId): array
     {
-        $stmt = $pdo->prepare("SELECT
+        $pdo->beginTransaction();
+        try {
+            $this->lockCampaign($pdo, $campaignId);
+            $stmt = $pdo->prepare("SELECT
                 COUNT(*) AS recipient_total,
                 COALESCE(SUM(status = 'pending'), 0) AS pending_count,
                 COALESCE(SUM(status = 'processing'), 0) AS processing_count,
                 COALESCE(SUM(status = 'sent'), 0) AS sent_count,
-                COALESCE(SUM(status = 'failed'), 0) AS failed_count,
+                COALESCE(SUM(status IN ('failed','unconfirmed')), 0) AS failed_count,
                 COALESCE(SUM(status = 'cancelled'), 0) AS cancelled_count
-            FROM bulk_email_recipients WHERE campaign_id = ?");
-        $stmt->execute([$campaignId]);
-        $counts = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+                FROM bulk_email_recipients WHERE campaign_id = ?");
+            $stmt->execute([$campaignId]);
+            $counts = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
-        $update = $pdo->prepare("UPDATE bulk_email_campaigns SET
+            $update = $pdo->prepare("UPDATE bulk_email_campaigns SET
                 recipient_total = ?, pending_count = ?, processing_count = ?, sent_count = ?, failed_count = ?, cancelled_count = ?,
-                status = CASE
-                    WHEN status IN ('sending','queued') AND ? = 0 AND ? = 0 THEN 'completed'
-                    ELSE status
-                END,
                 completed_at = CASE
                     WHEN status IN ('sending','queued') AND ? = 0 AND ? = 0 THEN COALESCE(completed_at, NOW())
                     ELSE completed_at
                 END,
+                status = CASE
+                    WHEN status IN ('sending','queued') AND ? = 0 AND ? = 0 THEN 'completed'
+                    ELSE status
+                END,
                 updated_at = NOW()
-            WHERE id = ?");
-        $pending = (int) ($counts['pending_count'] ?? 0);
-        $processing = (int) ($counts['processing_count'] ?? 0);
-        $update->execute([
-            (int) ($counts['recipient_total'] ?? 0), $pending, $processing,
-            (int) ($counts['sent_count'] ?? 0), (int) ($counts['failed_count'] ?? 0), (int) ($counts['cancelled_count'] ?? 0),
-            $pending, $processing, $pending, $processing, $campaignId,
-        ]);
-        return $counts;
+                WHERE id = ?");
+            $pending = (int) ($counts['pending_count'] ?? 0);
+            $processing = (int) ($counts['processing_count'] ?? 0);
+            $update->execute([
+                (int) ($counts['recipient_total'] ?? 0), $pending, $processing,
+                (int) ($counts['sent_count'] ?? 0), (int) ($counts['failed_count'] ?? 0), (int) ($counts['cancelled_count'] ?? 0),
+                $pending, $processing, $pending, $processing, $campaignId,
+            ]);
+            $pdo->commit();
+            return $counts;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 
     public function find(PDO $pdo, int $campaignId): ?array
@@ -386,7 +438,10 @@ final class BulkEmailCampaignService
         $total = (int) $campaign['recipient_total'];
         $processed = (int) $campaign['sent_count'] + (int) $campaign['failed_count'] + (int) $campaign['cancelled_count'];
         $campaign['processed_count'] = $processed;
-        $campaign['progress_percent'] = $total > 0 ? min(100, (int) floor(($processed / $total) * 100)) : 0;
+        $campaign['progress_percent'] = $total > 0 ? min(100, (int) floor(($processed / $total) * 100)) : (int) ($campaign['status'] === 'completed') * 100;
+        $stmt = $pdo->prepare("SELECT COUNT(*) FROM bulk_email_recipients WHERE campaign_id = ? AND status = 'unconfirmed'");
+        $stmt->execute([$campaignId]);
+        $campaign['unconfirmed_count'] = (int) $stmt->fetchColumn();
         $campaign['recent_failures'] = $this->recentFailures($pdo, $campaignId, 8);
         return $campaign;
     }
@@ -419,9 +474,9 @@ final class BulkEmailCampaignService
     public function recentFailures(PDO $pdo, int $campaignId, int $limit = 8): array
     {
         $limit = max(1, min(50, $limit));
-        $stmt = $pdo->prepare("SELECT id, recipient_email, recipient_username, attempt_count, last_error, updated_at
-            FROM bulk_email_recipients WHERE campaign_id = ? AND status = 'failed'
-            ORDER BY updated_at DESC, id DESC LIMIT ?");
+        $stmt = $pdo->prepare("SELECT id, recipient_email, recipient_username, status, attempt_count, last_error, updated_at
+            FROM bulk_email_recipients WHERE campaign_id = ? AND status IN ('failed', 'unconfirmed')
+            ORDER BY (status = 'unconfirmed') DESC, updated_at DESC, id DESC LIMIT ?");
         $stmt->bindValue(1, $campaignId, PDO::PARAM_INT);
         $stmt->bindValue(2, $limit, PDO::PARAM_INT);
         $stmt->execute();

@@ -1,10 +1,9 @@
 .contacts-page {
     --contacts-radius: 8px;
-    --contacts-pad: 16px;
-    --contacts-gap: 12px;
+    --contacts-pad: var(--ui-admin-panel-padding);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: var(--ui-admin-section-gap);
     min-width: 0;
     width: 100%;
     max-width: 100%;
@@ -147,7 +146,7 @@
 }
 
 .contacts-page .admin-stat-grid {
-    gap: 10px !important;
+    gap: var(--ui-admin-section-gap) !important;
 }
 
 .contacts-page .ui-admin-two-col {
@@ -1087,10 +1086,6 @@
 }
 
 @media (max-width: 640px) {
-    .contacts-page {
-        gap: 10px;
-    }
-
     .contacts-page .ui-admin-page-hero,
     .contacts-page .contacts-message-list-panel,
     .contacts-page .ui-admin-premium-card {

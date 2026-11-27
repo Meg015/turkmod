@@ -222,8 +222,17 @@ document.querySelectorAll('[data-color-field]').forEach(function(field) {
             '<label class="ui-admin-form-label">Vurgu rengi<input class="ui-admin-form-control" type="color" data-setting-field="accent_color" value="' + esc(colorValue(settings.accent_color || '#8b1538')) + '"></label>' +
             '<label class="ui-admin-switch sidebar-builder-inspector-switch"><input type="checkbox" data-setting-field="hide_title" ' + (settings.hide_title === true ? 'checked' : '') + '><span class="ui-admin-switch-label">Widget basligini gizle</span></label>' +
         '</div>';
-        if (['category_tree', 'recent_comments', 'popular_topics', 'tag_cloud', 'leaderboard', 'editor_picks', 'category_showcase', 'latest_downloads', 'trending_tags', 'related_content'].includes(type)) {
+        if (['category_tree', 'recent_comments', 'popular_topics', 'tag_cloud', 'leaderboard', 'editor_picks', 'category_showcase', 'latest_downloads', 'trending_tags', 'related_content', 'latest_published_mods', 'latest_public_members'].includes(type)) {
             html += '<label class="ui-admin-form-label">Limit<input class="ui-admin-form-control" type="number" min="1" max="30" data-setting-field="limit" value="' + esc(settings.limit || 5) + '"></label>';
+        }
+        if (type === 'community_activity') {
+            var periods = catalog[type].period_labels || {};
+            html += '<label class="ui-admin-form-label">Aktivite dönemi<select class="ui-admin-form-select" data-setting-field="period">' +
+                Object.keys(periods).map(function(period) { return option(period, periods[period], settings.period || '1d'); }).join('') +
+            '</select></label>';
+        }
+        if (type === 'site_active_since') {
+            html += '<label class="ui-admin-form-label">Sitenin açılış tarihi<input class="ui-admin-form-control" type="date" data-setting-field="start_date" value="' + esc(settings.start_date || '') + '"></label>';
         }
         if (type === 'popular_topics') {
             html += '<label class="ui-admin-form-label">Siralama<select class="ui-admin-form-select" data-setting-field="sort">' +

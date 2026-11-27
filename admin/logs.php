@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use App\Engine\Logs\BulkLogCleanup;
+
 require_once __DIR__ . '/init.php';
 require_once __DIR__ . '/../includes/src/Engine/Logs/Support/helpers.php';
 require_once __DIR__ . '/../includes/src/Engine/AdminAudit/Support/helpers.php';
@@ -23,7 +25,61 @@ $pageTitle = match ($view) {
     default => 'Yönetici İşlem Günlüğü',
 };
 $canManageLogs = function_exists('adminCurrentUserCan') && adminCurrentUserCan('logs.manage');
+$canClearAllLogs = $view === 'activity' && $canManageLogs
+    && adminCurrentUserCan('rate_limits.view') && adminCurrentUserCan('rate_limits.manage');
 $csrfToken = function_exists('csrf_token') ? csrf_token() : '';
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && ($_POST['action'] ?? null) === 'clear_all_logs') {
+    if (!adminIsAjaxRequest()) {
+        adminLogCleanupRespond(false, 'Toplu temizlemeyi Yönetici İşlem Günlüğü sayfasından başlatın.', 'logs.php', 400);
+    }
+    if (!$canClearAllLogs) {
+        sendError('forbidden', 'Tüm günlükleri temizlemek için günlük ve istek sınırı yönetim izinleri gereklidir.', 403);
+    }
+    if (!verify_csrf_token($_POST['_token'] ?? null)) {
+        sendError('csrf_failed', 'Güvenlik doğrulaması başarısız.', 403);
+    }
+    if (!$pdo instanceof PDO) {
+        sendError('database_unavailable', 'Veritabanı bağlantısı hazır olmadığı için temizleme yapılamadı.', 500);
+    }
+
+    $operation = $_POST['operation'] ?? '';
+    if (!is_string($operation) || ($operation !== '' && preg_match('/^[0-9a-f]{32}$/D', $operation) !== 1)) {
+        sendError('invalid_log_cleanup', 'Geçersiz temizleme işlemi.', 422);
+    }
+
+    try {
+        if (!adminTableExists($pdo, 'admin_log_cleanup_state')) {
+            sendError('log_cleanup_schema_missing', 'Toplu günlük temizliği henüz hazır değil. Yönetim panelindeki Veritabanı Senkronizasyonu işlemini çalıştırın.', 503);
+        }
+
+        $cleanup = new BulkLogCleanup(adminSystemNotificationWhereSql($pdo, ''));
+        $job = $cleanup->advance($pdo, adminCurrentUserId(), $operation, static function (array $job) use ($pdo): void {
+            $auditId = adminLogCleanupAudit($pdo, 'all_logs_cleared', 'all', $job['progress']['deleted'], [
+                'source' => 'admin_logs',
+                'started_by' => $job['started_by'],
+            ]);
+            if ($auditId <= 0) {
+                throw new RuntimeException('Bulk log cleanup audit could not be saved.');
+            }
+        });
+        if ($job === null) {
+            sendError('log_cleanup_expired', 'Bu temizleme işlemi sona erdi. Sayfayı yenileyip tekrar deneyin.', 409);
+        }
+        if ($job['complete']) {
+            flash('success', 'Tüm günlükler temizlendi. Silinen kayıt: ' . number_format($job['progress']['deleted'], 0, ',', '.') . '.');
+        }
+
+        sendSuccess($job['complete'] ? 'Tüm günlükler temizlendi.' : 'Günlükler temizleniyor.', [
+            'operation' => $job['id'],
+            'complete' => $job['complete'],
+            'deleted' => $job['progress']['deleted'],
+        ]);
+    } catch (Throwable $exception) {
+        appLogException($exception, ['source' => 'admin_bulk_log_cleanup']);
+        sendError('log_cleanup_failed', 'Temizleme tamamlanamadı. Yeniden deneyerek kaldığınız yerden devam edebilirsiniz.', 500);
+    }
+}
 
 function adminSystemNotificationsReady(PDO $pdo): bool
 {
@@ -281,6 +337,7 @@ $activityDefaultActionTypes = [
     'application_logs_cleared',
     'email_logs_cleared',
     'admin_action_log_cleared',
+    'all_logs_cleared',
     'rate_limit_records_deleted',
     'notification_records_deleted',
     'system_notifications_deleted',
@@ -934,6 +991,7 @@ $adminAuditChanges = static function (array $old, array $new) use ($adminAuditSc
 
 $adminAuditCleanupActions = [
     'admin_action_log_cleared',
+    'all_logs_cleared',
     'activity_logs_cleared',
     'application_logs_cleared',
     'email_logs_cleared',
@@ -1068,7 +1126,12 @@ require_once __DIR__ . '/header.php';
 
 <div class="logs-page">
 <?php if ($view === 'activity'): ?>
-    <?= adminRenderLogPageHero('bi-shield-check', 'Denetim merkezi', 'Yönetici İşlem Günlüğü', 'Grup, durum, kısıtlama, silme ve ayar değişikliklerini izleyin; geri alınabilir işlemleri kontrollü şekilde iptal edin.') ?>
+    <?= adminRenderLogPageHero('bi-shield-check', 'Denetim merkezi', 'Yönetici İşlem Günlüğü', 'Grup, durum, kısıtlama, silme ve ayar değişikliklerini izleyin; geri alınabilir işlemleri kontrollü şekilde iptal edin.', $canClearAllLogs ? [[
+        'label' => 'Tüm Günlükleri Temizle',
+        'icon' => 'bi-trash3',
+        'class' => 'ui-admin-btn-danger-outline',
+        'attrs' => ['data-clear-logs-open' => 'clearAllLogsModal'],
+    ]] : []) ?>
 
     <?php if ($successMsg): ?>
         <?= adminRenderAlert($successMsg, 'success', ['icon' => 'bi-check-circle']) ?>
@@ -1288,6 +1351,19 @@ require_once __DIR__ . '/header.php';
         adminRenderLogClearModal($logClearModal);
         unset($logClearModal);
         ?>
+    <?php endif; ?>
+
+    <?php if ($canClearAllLogs): ?>
+        <?php adminRenderLogClearModal([
+            'id' => 'clearAllLogsModal',
+            'form_action' => $activityPostAction,
+            'title' => 'Tüm Günlükleri Temizle',
+            'description' => 'Yönetici, Kullanıcı, Uygulama, E-posta, Cron, Bildirimler ve Rate Limit günlükleri temizlenecek.',
+            'batch_cleanup' => true,
+            'hidden_fields' => [
+                ['name' => 'action', 'value' => 'clear_all_logs'],
+            ],
+        ]); ?>
     <?php endif; ?>
 
 <?php elseif ($view === 'cron'): ?>

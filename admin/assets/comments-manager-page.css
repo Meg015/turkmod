@@ -369,11 +369,10 @@
     }
 }
 
-:root { --comments-section-gap: .75rem; }
 .comments-manager {
     display: flex !important;
     flex-direction: column !important;
-    gap: var(--comments-section-gap) !important;
+    gap: var(--ui-admin-section-gap) !important;
     padding: 0 !important;
     min-width: 0;
     width: 100%;
@@ -390,7 +389,7 @@
     display: grid !important;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)) !important;
     align-items: start !important;
-    gap: var(--comments-section-gap) !important;
+    gap: var(--ui-admin-section-gap) !important;
     margin: 0 !important;
 }
 .ui-comment-manager-stat-card.admin-stat-card {
@@ -422,16 +421,16 @@
     line-height: 1;
     white-space: nowrap;
 }
-.ui-comment-manager-stat-card .stat-value { font-size: 2rem; }
+.ui-comment-manager-stat-card .stat-value { font-size: var(--font-size-xl); }
 .ui-comment-manager-stat-card .stat-content { gap: .15rem; }
-.ui-comment-manager-comments-list { gap: var(--comments-section-gap) !important; }
+.ui-comment-manager-comments-list { gap: var(--ui-admin-section-gap) !important; }
 @media (max-width: 640px) {
     .comments-manager .ui-comment-manager-stats { grid-template-columns: 1fr !important; }
 }
 
 .comments-manager {
     display: grid !important;
-    gap: .75rem !important;
+    gap: var(--ui-admin-section-gap) !important;
     padding: 0 !important;
     min-width: 0;
     width: 100%;
@@ -448,13 +447,13 @@
 .comments-manager-shell {
     display: grid;
     grid-template-columns: minmax(270px, 300px) minmax(0, 1fr);
-    gap: .75rem;
+    gap: var(--ui-admin-section-gap);
     align-items: start;
 }
 
 .comments-manager-sidebar {
     display: grid;
-    gap: .75rem;
+    gap: var(--ui-admin-section-gap);
     min-width: 0;
 }
 
@@ -1446,12 +1445,12 @@
 
 @media (max-width: 640px) {
     .comments-manager {
-        gap: .55rem !important;
+        gap: var(--ui-admin-section-gap) !important;
     }
 
     .comments-manager-shell,
     .comments-manager-sidebar {
-        gap: .55rem;
+        gap: var(--ui-admin-section-gap);
         min-width: 0;
         max-width: 100%;
     }

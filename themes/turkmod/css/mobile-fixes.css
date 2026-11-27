@@ -753,8 +753,6 @@ html[data-public-theme="turkmod"] .notification-settings .settings-group-panel {
 }
 
 html[data-public-theme="turkmod"] .notification-settings .settings-group-head {
-  display: flex !important;
-  align-items: center !important;
   gap: 1rem !important;
   padding: 1.1rem 1.35rem !important;
   background: var(--theme-surface-muted, #f8fafc) !important;
@@ -877,12 +875,6 @@ html[data-public-theme="turkmod"] .notification-settings .notification-switch {
   width: 48px !important;
   height: 26px !important;
   flex-shrink: 0 !important;
-}
-
-html[data-public-theme="turkmod"] .notification-settings .notification-switch input {
-  opacity: 0 !important;
-  width: 0 !important;
-  height: 0 !important;
 }
 
 html[data-public-theme="turkmod"] .notification-settings .notification-slider {

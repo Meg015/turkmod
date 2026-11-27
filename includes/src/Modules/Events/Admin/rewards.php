@@ -107,18 +107,19 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 $rewards = [];
 $users = [];
 $catalogItems = [];
 $editItem = null;
 
-$activeTab = $_GET['tab'] ?? 'catalog';
+$requestedTab = (string)($_GET['tab'] ?? '');
+$activeTab = in_array($requestedTab, ['catalog', 'distributed', 'manual'], true) ? $requestedTab : 'catalog';
 
 if ($ready) {
     try {
-        eventsExpirePendingRewards($pdo, $adminId);
-        $rewards = $pdo->query("SELECT ur.*, u.username AS user_name, u.email AS user_email FROM events_user_rewards ur LEFT JOIN users u ON u.id = ur.user_id ORDER BY ur.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) ?: [];
+        $status = eventsRewardStatusExpression();
+        $rewards = $pdo->query("SELECT ur.*, {$status} AS status, u.username AS user_name, u.email AS user_email FROM events_user_rewards ur LEFT JOIN users u ON u.id = ur.user_id ORDER BY ur.id DESC LIMIT 150")->fetchAll(PDO::FETCH_ASSOC) ?: [];
         $users = $pdo->query("SELECT id, username, email FROM users WHERE deleted_at IS NULL ORDER BY id DESC LIMIT 250")->fetchAll(PDO::FETCH_ASSOC) ?: [];
         $catalogItems = $pdo->query("SELECT * FROM events_prize_pool_items ORDER BY is_active DESC, id DESC")->fetchAll(PDO::FETCH_ASSOC) ?: [];
 
@@ -256,8 +257,6 @@ $renderItemForm = static function (array $item, string $panelKey, bool $isActive
 };
 ?>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="rewards">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
         'Ödül Merkezi',
@@ -265,6 +264,8 @@ $renderItemForm = static function (array $item, string $panelKey, bool $isActive
         'bi-gift'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
     <div class="ui-events-tabs-shell ui-events-admin-tabs-shell ui-section" data-ui-events-tabs-root data-ui-events-admin-component="tabs">
         <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" role="tablist">
@@ -332,7 +333,7 @@ $renderItemForm = static function (array $item, string $panelKey, bool $isActive
                                 <?php endif; ?>
                             </div>
 
-                            <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-admin-modal-shell ui-modal-shell ui-panel" data-ui-events-item-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Odul ayarlari" hidden>
+                            <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-admin-modal-overlay" data-ui-events-item-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Ödül ayarları" hidden>
                                 <?php $renderItemForm($newItem, 'new', $initialItemKey === 'new', $baseUri ?? ''); ?>
                                 <?php foreach ($catalogItems as $item): ?>
                                     <?php $itemKey = 'item-' . (int)$item['id']; ?>

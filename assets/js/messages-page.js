@@ -133,6 +133,15 @@
         var stream = root.querySelector("[data-messages-stream]");
         var sendForm = root.querySelector("[data-messages-send-form]");
         var composerTextarea = root.querySelector(".messages-composer-textarea");
+        var bulkActions = root.querySelector("[data-messages-bulk-actions]");
+        var bulkToggle = root.querySelector("[data-messages-bulk-toggle]");
+        var bulkControls = root.querySelector("[data-messages-bulk-controls]");
+        var selectAllThreads = root.querySelector("[data-messages-select-all]");
+        var bulkDelete = root.querySelector("[data-messages-bulk-delete]");
+        var selectedCount = root.querySelector("[data-messages-bulk-count]");
+        var selectedThreads = new Set();
+        var selectingThreads = false;
+        var bulkPending = false;
 
         // UI State
         var threadMessages = [];
@@ -355,6 +364,7 @@
                 if (noResults) noResults.hidden = !q || visibleCount > 0;
                 var emptyState = root.querySelector('.messages-empty-state');
                 if (emptyState) emptyState.hidden = !!q;
+                syncThreadSelection();
         }
         if (sidebarSearch) {
             sidebarSearch.addEventListener("input", filterThreads);
@@ -369,6 +379,108 @@
                 cancel: "Vazgeç",
                 tone: "danger"
             });
+        }
+
+        function syncThreadSelection() {
+            if (!bulkActions) return;
+            var rows = Array.from(root.querySelectorAll("[data-thread-item]"));
+            var existing = new Set(rows.map(function (row) { return Number(row.dataset.threadId); }));
+            selectedThreads.forEach(function (id) {
+                if (!existing.has(id)) selectedThreads.delete(id);
+            });
+            if (!rows.length) selectingThreads = false;
+            bulkActions.hidden = !rows.length;
+            bulkControls.hidden = !selectingThreads;
+            bulkToggle.setAttribute("aria-expanded", String(selectingThreads));
+            bulkToggle.disabled = bulkPending;
+            bulkDelete.disabled = bulkPending || selectedThreads.size === 0;
+            selectedCount.textContent = selectedThreads.size + " sohbet seçildi";
+
+            var available = 0;
+            var checked = 0;
+            rows.forEach(function (row) {
+                var id = Number(row.dataset.threadId);
+                var checkbox = row.querySelector("[data-messages-thread-select]");
+                if (checkbox) {
+                    checkbox.hidden = !selectingThreads;
+                    checkbox.checked = selectedThreads.has(id);
+                    checkbox.disabled = bulkPending || Boolean(pendingThreadDeletes[id]);
+                }
+                row.classList.toggle("is-selected", selectingThreads && selectedThreads.has(id));
+                if (!row.hidden && !pendingThreadDeletes[id]) {
+                    available++;
+                    if (selectedThreads.has(id)) checked++;
+                }
+            });
+            selectAllThreads.disabled = bulkPending || available === 0;
+            selectAllThreads.checked = available > 0 && checked === available;
+            selectAllThreads.indeterminate = checked > 0 && checked < available;
+        }
+
+        if (bulkActions) {
+            bulkToggle.addEventListener("click", function () {
+                selectingThreads = !selectingThreads;
+                if (!selectingThreads) selectedThreads.clear();
+                syncThreadSelection();
+            });
+            root.addEventListener("change", function (event) {
+                if (!selectingThreads || bulkPending) return;
+                if (event.target === selectAllThreads) {
+                    root.querySelectorAll("[data-thread-item]:not([hidden])").forEach(function (row) {
+                        var id = Number(row.dataset.threadId);
+                        if (pendingThreadDeletes[id]) return;
+                        if (selectAllThreads.checked) selectedThreads.add(id);
+                        else selectedThreads.delete(id);
+                    });
+                } else if (event.target.matches("[data-messages-thread-select]")) {
+                    var id = Number(event.target.closest("[data-thread-item]").dataset.threadId);
+                    if (event.target.checked) selectedThreads.add(id);
+                    else selectedThreads.delete(id);
+                } else {
+                    return;
+                }
+                syncThreadSelection();
+            });
+            bulkDelete.addEventListener("click", function () {
+                var ids = Array.from(selectedThreads).filter(function (id) { return !pendingThreadDeletes[id]; });
+                if (bulkPending || ids.length === 0) return;
+                var requestedIds = [];
+                var deleted = false;
+                bulkPending = true;
+                syncThreadSelection();
+                window.appConfirm(ids.length + " sohbet mesaj listenizden kaldırılacak. Eski mesajlar size tekrar gösterilmeyecek.", {
+                    title: "Seçilen sohbetler silinsin mi?",
+                    ok: "Sohbetleri sil",
+                    cancel: "Vazgeç",
+                    tone: "danger"
+                }).then(function (confirmed) {
+                    if (!confirmed) return;
+                    requestedIds = ids.filter(function (id) { return selectedThreads.has(id) && !pendingThreadDeletes[id]; });
+                    if (requestedIds.length === 0) return;
+                    requestedIds.forEach(function (id) { pendingThreadDeletes[id] = true; });
+                    var payload = new FormData();
+                    payload.append("action", "delete_threads");
+                    payload.append("_token", csrfToken);
+                    requestedIds.forEach(function (id) { payload.append("thread_ids[]", String(id)); });
+                    return fetchJson(apiUrl, { method: "POST", body: payload, notifyError: false }).then(function (data) {
+                        if (!data || !data.ok || !Array.isArray(data.thread_ids)) {
+                            throw new Error(data && data.message ? data.message : "Sohbetler silinemedi.");
+                        }
+                        selectingThreads = false;
+                        selectedThreads.clear();
+                        removeThreadsFromPage(data.thread_ids, data.unread_count);
+                        deleted = true;
+                    });
+                }).catch(function (error) {
+                    toast(error && error.message ? error.message : "Sohbetler silinemedi.", "error");
+                }).finally(function () {
+                    requestedIds.forEach(function (id) { delete pendingThreadDeletes[id]; });
+                    bulkPending = false;
+                    syncThreadSelection();
+                    if (deleted && !bulkActions.hidden) bulkToggle.focus();
+                });
+            });
+            syncThreadSelection();
         }
 
         function refreshTopbarMessages() {
@@ -424,18 +536,26 @@
         }
 
         function removeThreadFromPage(threadId, unreadCount) {
-            var normalizedThreadId = Number(threadId || 0);
-            if (normalizedThreadId <= 0) return;
+            removeThreadsFromPage([threadId], unreadCount);
+        }
+
+        function removeThreadsFromPage(threadIds, unreadCount) {
+            var ids = threadIds.map(Number).filter(function (id) { return Number.isSafeInteger(id) && id > 0; });
+            if (ids.length === 0) return;
             inboxVersion++;
-            var row = root.querySelector('[data-thread-id="' + normalizedThreadId + '"]');
-            if (row) row.remove();
+            ids.forEach(function (id) {
+                var row = root.querySelector('[data-thread-item][data-thread-id="' + id + '"]');
+                if (row) row.remove();
+                selectedThreads.delete(id);
+            });
             updateThreadSummary(unreadCount);
             filterThreads();
-            setTopbarMessageBadge(unreadCount, true);
+            if (Number.isFinite(Number(unreadCount))) setTopbarMessageBadge(unreadCount, true);
             refreshTopbarMessages();
+            window.publicTopbar?.refreshNotifications?.();
             if (!Number.isFinite(Number(unreadCount))) refreshPageUnreadCount();
 
-            if (normalizedThreadId === activeThreadId) {
+            if (ids.includes(activeThreadId)) {
                 activeThreadId = 0;
                 root.setAttribute("data-active-thread-id", "0");
                 window.location.assign(messagesUrl);
@@ -472,6 +592,7 @@
                         + '<span class="messages-avatar-presence messages-avatar-presence--thread"><img width="42" height="42" loading="lazy" data-ui-avatar-img src="' + escapeHtml(thread.with_user_avatar) + '" alt="' + escapeHtml(thread.with_user_name) + '">'
                         + '<span class="messages-presence-dot" data-messages-thread-presence data-presence-user-id="' + Number(thread.with_user_id || 0) + '"></span></span>'
                         + '<span class="messages-thread-main"><span class="messages-thread-topline"><strong>' + escapeHtml(thread.with_user_name) + '</strong><time></time></span><span class="messages-thread-preview"></span></span></a>'
+                        + '<input type="checkbox" class="messages-thread-checkbox" data-messages-thread-select hidden aria-label="' + escapeHtml(thread.with_user_name || "Kullanıcı") + ' ile sohbeti seç">'
                         + '<button type="button" class="messages-thread-delete" data-messages-thread-delete data-delete-thread-id="' + id + '" data-delete-thread-name="' + escapeHtml(thread.with_user_name) + '" aria-label="' + escapeHtml(thread.with_user_name) + ' ile sohbeti sil" title="Sohbeti sil"><i class="bi bi-trash3" aria-hidden="true"></i></button>';
                     list.prepend(row);
                 }
@@ -551,7 +672,7 @@
             if (threadId <= 0 || pendingThreadDeletes[threadId]) return;
 
             confirmThreadDelete(button.getAttribute("data-delete-thread-name")).then(function (confirmed) {
-                if (!confirmed) return;
+                if (!confirmed || pendingThreadDeletes[threadId]) return;
 
                 pendingThreadDeletes[threadId] = true;
                 button.disabled = true;
@@ -1179,11 +1300,9 @@
                 return;
             }
 
-            if (data.type === "thread_cleared" && Number(data.user_id || 0) === currentUserId) {
-                var clearedThreadId = Number(data.thread_id || 0);
-                if (clearedThreadId > 0 && !pendingThreadDeletes[clearedThreadId]) {
-                    removeThreadFromPage(clearedThreadId);
-                }
+            if ((data.type === "thread_cleared" || data.type === "threads_cleared") && Number(data.user_id || 0) === currentUserId) {
+                var clearedIds = Array.isArray(data.thread_ids) ? data.thread_ids : [data.thread_id];
+                removeThreadsFromPage(clearedIds.filter(function (id) { return !pendingThreadDeletes[Number(id)]; }));
                 return;
             }
 

@@ -2580,10 +2580,15 @@ body.public-page-edit-topic .upload-topic-form-container .public-upload-shell {
 .upload-form-heading h1 {
     margin: 0;
     color: var(--color-text, var(--text));
-    font-size: clamp(1.35rem, 2vw, 1.65rem);
+    font-size: var(--font-size-2xl);
     font-weight: 700;
     line-height: 1.25;
     letter-spacing: -.025em;
+}
+@media (max-width: 640px) {
+    .upload-form-heading h1 {
+        font-size: var(--font-size-xl);
+    }
 }
 .upload-form-heading p {
     margin: .45rem 0 0;
@@ -2600,6 +2605,31 @@ body.public-page-edit-topic .upload-topic-form-container .public-upload-shell {
     font-size: .75rem;
 }
 .upload-form-status i { color: var(--primary); }
+
+#upload-category option:disabled {
+    color: var(--text-dim);
+}
+
+.upload-category-help {
+    margin-top: .45rem;
+    color: var(--text-dim);
+    font-size: .84rem;
+}
+
+.upload-category-help summary {
+    width: fit-content;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.upload-category-help summary:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+}
+
+.upload-category-help p {
+    margin: .35rem 0 0;
+}
 .upload-topic-form-container .public-upload-card > .public-alert-note-strong {
     margin: 1rem 1.5rem 0 !important;
     padding: .85rem 1rem !important;
@@ -2752,6 +2782,91 @@ body.public-page-edit-topic .upload-topic-form-container .public-upload-shell {
 }
 .upload-topic-form-container #uploadForm .ui-admin-form-control.is-invalid,
 .upload-topic-form-container #uploadForm .form-select.is-invalid { border-color: var(--danger, #dc2626) !important; }
+
+.upload-category-control {
+    position: relative;
+    display: grid;
+    align-items: center;
+}
+.upload-category-control .upload-category-icon {
+    position: absolute;
+    inset-inline-start: .6rem;
+    display: grid;
+    width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--primary) 12%, var(--color-surface, var(--surface)));
+    color: color-mix(in srgb, var(--primary) 62%, var(--color-text, var(--text)));
+    pointer-events: none;
+}
+.upload-category-control::after {
+    position: absolute;
+    inset-inline-end: 1rem;
+    width: .45rem;
+    height: .45rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    color: var(--color-text-muted, var(--text-muted));
+    content: "";
+    pointer-events: none;
+    transform: translateY(-25%) rotate(45deg);
+}
+.upload-topic-form-container #uploadForm .upload-category-control .form-select {
+    width: 100%;
+    min-width: 0;
+    padding-inline: 2.9rem 2.25rem !important;
+    appearance: none;
+    cursor: pointer;
+    text-overflow: ellipsis;
+}
+.upload-topic-form-container #uploadForm .upload-category-control .form-select:invalid {
+    color: var(--color-text-muted, var(--text-muted)) !important;
+}
+.upload-topic-form-container #uploadForm .upload-category-control .form-select:hover:not(:focus, .is-invalid) {
+    border-color: color-mix(in srgb, var(--primary) 48%, var(--color-border, var(--border))) !important;
+}
+.upload-category-control option {
+    color: var(--color-text, var(--text));
+}
+@supports not (appearance: base-select) {
+    .upload-category-control option {
+        background-color: var(--color-surface, var(--surface));
+    }
+}
+@media (forced-colors: active) {
+    .upload-category-control .upload-category-icon,
+    .upload-category-control::after { display: none; }
+    .upload-topic-form-container #uploadForm .upload-category-control .form-select {
+        padding-inline: .85rem !important;
+        appearance: auto;
+    }
+}
+
+@supports (appearance: base-select) {
+    .upload-topic-form-container #uploadForm .upload-category-control .form-select,
+    .upload-category-control #upload-category::picker(select) {
+        appearance: base-select;
+    }
+
+    .upload-category-control #upload-category::picker(select) {
+        position-area: block-end span-inline-end;
+        position-try-fallbacks: none;
+        inline-size: anchor-size(inline);
+        max-block-size: min(18rem, calc(100% - .25rem));
+        margin-block-start: .25rem;
+        overflow: auto;
+        border: 1px solid var(--color-border, var(--border));
+        border-radius: 8px;
+        background: var(--color-surface, var(--surface));
+        color: var(--color-text, var(--text));
+    }
+
+    @media (forced-colors: none) {
+        .upload-category-control #upload-category::picker-icon { display: none; }
+    }
+}
+
 .upload-topic-form-container #uploadForm .upload-field-rules,
 .upload-topic-form-container #uploadForm .upload-image-rules {
     gap: .35rem .9rem;

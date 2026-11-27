@@ -670,7 +670,10 @@
         if (!modal || !modal.querySelector) {
             return null;
         }
-        return modal.querySelector('.contacts-message-modal-shell, .ui-admin-detail-modal, .ui-admin-modal-shell, .ui-modal-shell, .ui-dialog-shell, .media-modal, .mm-modal, .ui-comment-manager-edit-content, .notification-preview-dialog, .scraper-preview-dialog, .moderation-note-dialog');
+        var shells = modal.querySelectorAll('.contacts-message-modal-shell, .ui-admin-detail-modal, .ui-admin-modal-shell, .ui-modal-shell, .ui-dialog-shell, .media-modal, .mm-modal, .ui-comment-manager-edit-content, .notification-preview-dialog, .scraper-preview-dialog, .moderation-note-dialog');
+        return Array.prototype.find.call(shells, function (shell) {
+            return shell.getClientRects().length > 0;
+        }) || null;
     }
 
     function applyModalTopOffset(modal, offset) {
@@ -815,7 +818,7 @@
     }
 
     function closeModalOverlay(modal, options) {
-        if (!modal) {
+        if (!modal || modal.hasAttribute('data-ui-modal-dismiss-locked')) {
             return false;
         }
 

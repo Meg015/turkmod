@@ -4,136 +4,130 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/Support/helpers/asset-helpers.php';
 
-if (!function_exists('eventsAdminStyles')) {
-    function eventsAdminStyles(string $baseUri): void
-    {
-        static $printed = false;
-        if ($printed) {
-            return;
+function eventsAdminSaveConfig(PDO $pdo, array $data, string $source): void
+{
+    $definitions = eventsDefaultConfig();
+    $stmt = $pdo->prepare("INSERT INTO events_config (config_key, config_value, value_type, created_at, updated_at)
+        VALUES (:key, :value, :type, NOW(), NOW())
+        ON DUPLICATE KEY UPDATE config_value = VALUES(config_value), value_type = VALUES(value_type), updated_at = NOW()");
+    $pdo->beginTransaction();
+    try {
+        foreach ($data as $key => $value) {
+            $stmt->execute(['key' => $key, 'value' => $value, 'type' => $definitions[$key]['type']]);
         }
-        $printed = true;
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+    eventsAuditLog($pdo, 'config_update', 'events_config', null, ['source' => $source, 'keys' => array_keys($data)]);
+}
 
-        $GLOBALS['baseUri'] = $baseUri;
-        $cssAssets = [
-            'events.css',
-            'admin-theme.css',
-            'admin-responsive.css',
-            'admin-accessibility.css',
-            'admin-width.css',
-            'admin-forms.css',
-            'admin-modals.css',
-            'admin-widgets.css',
-            'admin-tables-enhanced.css',
-            'admin-modals-enhanced.css',
-            'admin-navigation.css',
-            'admin-interactive.css',
-            'admin-toolbar-redesign.css',
-            'admin-backgrounds-improved.css',
-            'admin-console.css',
+function eventsAdminRenderConfigField(array $field, array $config, array $errors, bool $ready): void {
+    $key = (string)$field['key'];
+    $type = (string)$field['type'];
+    $inputId = 'ui-events-config-' . $key;
+    $value = eventsConfigFieldDisplayValue($config, $field);
+    $hasError = isset($errors[$key]);
+    $helpAttr = !empty($field['help']) ? ' aria-describedby="' . e($inputId) . '-help"' : '';
+    $fieldClass = match ($type) {
+        'textarea' => ' is-full',
+        'bool' => ' is-toggle',
+        default => '',
+    };
+    $isNumber = $type === 'number';
+    $disabledAttr = !$ready ? ' disabled' : '';
+    $searchText = trim($key . ' ' . (string)($field['label'] ?? '') . ' ' . (string)($field['help'] ?? ''));
+    $maxlengthAttr = isset($field['maxlength'])
+        ? ' maxlength="' . e((string)$field['maxlength']) . '"'
+        : ($type === 'textarea' ? ' maxlength="300"' : '');
+    $readableAttrs = $isNumber ? ' ' . eventsReadableNumberDataAttributes($field) : '';
+    ?>
+    <div class="ui-events-setting-field<?= $fieldClass ?><?= $hasError ? ' has-error' : '' ?>" data-ui-events-setting-row data-ui-events-setting-text="<?= e($searchText) ?>">
+        <div class="ui-events-setting-copy">
+            <label class="ui-admin-form-label" for="<?= e($inputId) ?>"><?= e((string)$field['label']) ?></label>
+            <?php if (!empty($field['help'])): ?>
+                <small id="<?= e($inputId) ?>-help"><?= e((string)$field['help']) ?></small>
+            <?php endif; ?>
+        </div>
+
+        <?php if ($type === 'bool'): ?>
+            <label class="ui-admin-switch ui-events-settings-toggle">
+                <input id="<?= e($inputId) ?>" type="checkbox" name="<?= e($key) ?>" value="1"<?= eventsAdminChecked(eventsConfigBool($config, $key)) ?><?= $disabledAttr . $helpAttr ?>>
+            </label>
+        <?php else: ?>
+            <div class="ui-events-settings-input">
+                <?php if ($type === 'textarea'): ?>
+                    <textarea id="<?= e($inputId) ?>" name="<?= e($key) ?>"<?= $maxlengthAttr ?> class="ui-admin-form-control"<?= $disabledAttr . $helpAttr ?><?= $hasError ? ' aria-invalid="true"' : '' ?>><?= e($value) ?></textarea>
+                <?php elseif ($type === 'select'): ?>
+                    <select id="<?= e($inputId) ?>" name="<?= e($key) ?>" class="ui-admin-form-select"<?= $disabledAttr . $helpAttr ?><?= $hasError ? ' aria-invalid="true"' : '' ?>>
+                        <?php foreach (($field['options'] ?? []) as $optionValue => $optionLabel): ?>
+                            <option value="<?= e((string)$optionValue) ?>"<?= (string)$optionValue === $value ? ' selected' : '' ?>><?= e((string)$optionLabel) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php else: ?>
+                    <?php
+                    $minAttr = $isNumber ? ' min="' . e((string)($field['min'] ?? 0)) . '"' : '';
+                    $maxAttr = $isNumber && isset($field['max']) ? ' max="' . e((string)$field['max']) . '"' : '';
+                    $stepAttr = $isNumber ? ' step="' . e((string)($field['step'] ?? ($key === 'wheel_pity_threshold' ? '0.1' : '1'))) . '"' : '';
+                    ?>
+                    <input id="<?= e($inputId) ?>" type="<?= $isNumber ? 'number' : 'text' ?>"<?= $minAttr ?><?= $maxAttr ?><?= $stepAttr ?><?= $maxlengthAttr ?> name="<?= e($key) ?>" value="<?= e($value) ?>" placeholder="<?= e((string)($field['placeholder'] ?? '')) ?>" class="ui-admin-form-control"<?= $readableAttrs ?><?= $disabledAttr . $helpAttr ?><?= $hasError ? ' aria-invalid="true"' : '' ?>>
+                    <?php if ($isNumber): ?>
+                        <?= eventsRenderReadableNumberValue($value, $field) ?>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($hasError): ?>
+            <em class="ui-events-field-error"><?= e((string)$errors[$key]) ?></em>
+        <?php endif; ?>
+    </div>
+    <?php
+}
+
+if (!function_exists('eventsAdminAssets')) {
+    function eventsAdminAssets(bool $interactive = true): array
+    {
+        return [
+            'css' => eventsGetAssetUrl('/events/assets/css/admin-module.css', 'css'),
+            'js' => $interactive ? eventsGetAssetUrl('/events/assets/js/admin-ui.js', 'js') : '',
         ];
-        foreach ($cssAssets as $asset) {
-            echo '<link rel="stylesheet" href="' . eventsGetAssetUrl('/events/assets/css/' . $asset, 'css') . '">' . PHP_EOL;
-        }
-        // The admin shell owns theme persistence and the shared toggle button.
-        foreach (['admin-mobile.js', 'admin-ui.js'] as $asset) {
-            echo '<script src="' . eventsGetAssetUrl('/events/assets/js/' . $asset, 'js') . '" defer></script>' . PHP_EOL;
-        }
     }
 }
 
 if (!function_exists('eventsAdminTabs')) {
     function eventsAdminTabs(string $baseUri): void
     {
-        $groups = [
-            'Sistem' => [
-                ['events.php', 'Dashboard', 'bi-speedometer2'],
-                ['events-pending.php', 'İşlem Bekleyenler', 'bi-bell-fill'],
-                ['events-settings.php', 'Ayarlar', 'bi-sliders2-vertical'],
-            ],
-            'Modüller' => [
-                ['events-wheel.php', 'Çark', 'bi-arrow-clockwise'],
-                ['events-raffles.php', 'Çekilişler', 'bi-ticket-perforated'],
-                ['events-tasks.php', 'Görevler', 'bi-check2-square'],
-                ['events-rewards.php', 'Ödüller', 'bi-gift'],
-            ],
-            'Raporlar' => [
-                ['events-audit-log.php', 'Loglar', 'bi-journal-check'],
-                ['events-stats.php', 'İstatistik', 'bi-graph-up'],
-            ]
+        $pages = [
+            'events.php' => ['Genel Bakış', 'bi-speedometer2'],
+            'events-pending.php' => ['İşlem Bekleyenler', 'bi-bell-fill'],
+            'events-settings.php' => ['Ayarlar', 'bi-sliders2-vertical'],
+            'events-wheel.php' => ['Çark', 'bi-arrow-clockwise'],
+            'events-raffles.php' => ['Çekilişler', 'bi-ticket-perforated'],
+            'events-tasks.php' => ['Görevler', 'bi-check2-square'],
+            'events-rewards.php' => ['Ödüller', 'bi-gift'],
+            'events-audit-log.php' => ['İşlem Kayıtları', 'bi-journal-check'],
+            'events-stats.php' => ['İstatistik', 'bi-graph-up'],
         ];
-
-        $current = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
-
-        $pendingCount = 0;
-        $pendingDefaultTab = '';
-        global $pdo;
-        if (isset($pdo) && $pdo instanceof PDO) {
-            try {
-                $pendingOverview = function_exists('eventsPendingOverview') ? eventsPendingOverview($pdo) : ['total' => 0, 'reward_count' => 0, 'raffle_count' => 0];
-                $pendingCount = (int)($pendingOverview['total'] ?? 0);
-                if ((int)($pendingOverview['reward_count'] ?? 0) > 0) {
-                    $pendingDefaultTab = 'rewards';
-                } elseif ((int)($pendingOverview['raffle_count'] ?? 0) > 0) {
-                    $pendingDefaultTab = 'raffles';
-                }
-            } catch (Throwable $e) { error_log('[silent-catch] ' . $e->getMessage()); }
+        $items = [];
+        foreach ($pages as $file => [$label, $icon]) {
+            $items[$file] = ['label' => $label, 'icon' => $icon, 'href' => '/admin/' . $file, 'attrs' => ['aria-label' => $label]];
         }
 
-        echo '<section class="ui-events-app-header ui-events-module-shell ui-events-admin-shell ui-events-admin-navigation ui-section ui-panel__head" data-ui-events-admin-component="navigation" aria-label="Etkinlik yönetimi modül navigasyonu">';
-        echo '  <div class="ui-events-app-title"><i class="bi bi-controller"></i> Etkinlik Yönetimi</div>';
-        echo '  <p class="ui-events-app-subtitle">Çark, çekiliş, görev, ödül ve aktivite puan akışlarını tek yerden yönetin.</p>';
-        echo '  <div class="ui-events-app-nav ui-events-app-nav-minimal">';
-
-        $groupIndex = 0;
-        $groupCount = count($groups);
-        foreach ($groups as $groupLabel => $items) {
-            echo '<div class="ui-events-nav-group ui-events-admin-nav-group">';
-            echo '<span class="ui-events-nav-section-label">' . htmlspecialchars((string)$groupLabel) . '</span>';
-            foreach ($items as [$file, $label, $icon]) {
-                $active = $current === $file ? ' is-active' : '';
-                $ariaCurrent = $current === $file ? ' aria-current="page"' : '';
-                $href = rtrim($baseUri, '/') . '/admin/' . $file;
-                if ($file === 'events-pending.php' && $pendingDefaultTab !== '') {
-                    $href .= '?tab=' . rawurlencode($pendingDefaultTab);
-                }
-                echo '<a class="ui-events-nav-link' . $active . '" href="' . htmlspecialchars($href) . '"' . $ariaCurrent . '>';
-                echo '  <i class="bi ' . htmlspecialchars($icon) . '"></i> ' . htmlspecialchars($label);
-                if ($file === 'events-pending.php' && $pendingCount > 0) {
-                    echo '  <span class="ui-events-badge ui-events-badge-warning ui-events-nav-count">' . $pendingCount . '</span>';
-                }
-                echo '</a>';
-            }
-            echo '</div>';
-            $groupIndex++;
-            if ($groupIndex < $groupCount) {
-                echo '<span class="ui-events-nav-separator" aria-hidden="true"></span>';
-            }
-        }
-
-        echo '  </div>';
-        echo '</section>';
+        echo adminRenderTabBar($items, basename((string)($_SERVER['SCRIPT_NAME'] ?? '')), [
+            'aria_label' => 'Etkinlik yönetimi',
+            'base_uri' => $baseUri,
+        ]);
     }
 }
 
 if (!function_exists('eventsAdminPageHero')) {
-    function eventsAdminPageHero(string $title, string $description, string $icon, string $actionsHtml = '', string $metaHtml = ''): void
+    function eventsAdminPageHero(string $title, string $description, string $icon, string $actionsHtml = ''): void
     {
-        echo '<section class="ui-events-page-hero ui-events-admin-hero admin-page-heading" data-ui-events-admin-component="hero">';
-        echo '  <div class="ui-events-page-hero-main ui-events-admin-hero-main admin-page-heading__main">';
-        echo '    <span class="ui-events-page-hero-icon"><i class="bi ' . htmlspecialchars($icon) . '"></i></span>';
-        echo '    <div class="ui-events-page-hero-text admin-page-heading__copy">';
-        echo '      <span class="ui-events-page-kicker">Etkinlikler</span>';
-        echo '      <h2>' . htmlspecialchars($title) . '</h2>';
-        echo '      <p>' . htmlspecialchars($description) . '</p>';
-        if ($metaHtml !== '') {
-            echo '      <div class="ui-events-page-meta">' . $metaHtml . '</div>';
-        }
-        echo '    </div>';
-        echo '  </div>';
-        if ($actionsHtml !== '') {
-            echo '  <div class="ui-events-page-hero-actions ui-events-admin-actions admin-page-heading__actions">' . $actionsHtml . '</div>';
-        }
-        echo '</section>';
+        echo adminRenderPageHero($icon, 'Etkinlikler', $title, $description, options: ['actions_html' => $actionsHtml]);
     }
 }
 
@@ -160,7 +154,9 @@ if (!function_exists('eventsAdminPanelHeader')) {
 if (!function_exists('eventsAdminSetupNotice')) {
     function eventsAdminSetupNotice(bool $ready): void
     {
-        // Removed - setup notice completely removed
+        if (!$ready) {
+            echo adminRenderAlert('Etkinlik tabloları hazır değil. Veritabanı senkronizasyonu ekranından modül geçişlerini kontrol edin.', 'warning', ['icon' => 'bi-database-exclamation']);
+        }
     }
 }
 
@@ -225,6 +221,106 @@ if (!function_exists('eventsAdminPrizeCodeSnippet')) {
     }
 }
 
+if (!function_exists('eventsAdminAuditWords')) {
+    function eventsAdminAuditWords(string $key): string
+    {
+        $wordMap = [
+            'activate' => 'Aktifleştirme', 'deactivate' => 'Pasifleştirme', 'save' => 'Kaydetme',
+            'topic' => 'Konu', 'activity' => 'Aktivite', 'rule' => 'Kural', 'record' => 'Kayıt', 'skipped' => 'Atlandı',
+            'bonus' => 'Bonus', 'extra' => 'Ekstra', 'purchased' => 'Satın Alındı', 'stock' => 'Stok',
+            'alert' => 'Uyarı', 'clear' => 'Temizleme', 'streak' => 'Seri', 'manual' => 'Manuel',
+            'config' => 'Ayar', 'update' => 'Güncelleme', 'create' => 'Oluşturma', 'delete' => 'Silme',
+            'edit' => 'Düzenleme', 'add' => 'Ekleme', 'remove' => 'Kaldırma', 'wheel' => 'Çark',
+            'spin' => 'Çevirme', 'raffle' => 'Çekiliş', 'join' => 'Katılma', 'reward' => 'Ödül',
+            'claim' => 'Talep', 'fail' => 'Başarısız', 'error' => 'Hata', 'user' => 'Kullanıcı',
+            'pool' => 'Havuz', 'task' => 'Görev', 'rewards' => 'Ödülleri', 'raffles' => 'Çekilişler',
+            'pools' => 'Havuzlar', 'tasks' => 'Görevler', 'events' => 'Etkinlik', 'item' => 'Öğe', 'items' => 'Öğeler',
+            'cancel' => 'İptal', 'draw' => 'Çekim', 'entries' => 'Kayıtlar', 'points' => 'Puan', 'history' => 'Geçmiş'
+        ];
+        return implode(' ', array_map(static fn(string $word): string => $wordMap[$word] ?? ucfirst($word), explode('_', $key)));
+    }
+}
+
+if (!function_exists('eventsAdminAuditActionLabel')) {
+    function eventsAdminAuditActionLabel(string $action): string
+    {
+        $actionMap = [
+            'wheel_config_update' => 'Çark Ayarları Güncellendi',
+            'wheel_reward_create' => 'Çark Ödülü Oluşturuldu',
+            'wheel_reward_update' => 'Çark Ödülü Güncellendi',
+            'wheel_reward_deactivate' => 'Çark Ödülü Pasifleştirildi',
+            'wheel_spin_delete' => 'Çark Kaydı Silindi',
+            'wheel_user_spins_delete' => 'Kullanıcı Çark Kayıtları Silindi',
+            'wheel_all_spins_delete' => 'Tüm Çark Kayıtları Silindi',
+            'raffle_entry_manual' => 'Çekiliş Katılımı Alındı',
+            'raffle_create' => 'Çekiliş Oluşturuldu',
+            'raffle_update' => 'Çekiliş Güncellendi',
+            'raffle_cancel' => 'Çekiliş İptal Edildi',
+            'raffle_draw' => 'Çekiliş Çekildi',
+            'reward_expired' => 'Ödül Süresi Doldu',
+            'reward_expire_sweep' => 'Süresi Dolan Ödüller Temizlendi',
+            'task_save' => 'Görev Kaydedildi',
+            'task_activate' => 'Görev Aktif Edildi',
+            'task_deactivate' => 'Görev Pasifleştirildi',
+            'task_claim' => 'Görev Ödülü Alındı',
+            'activity_rule_update' => 'Aktivite Kuralı Güncellendi',
+            'activity_record' => 'Aktivite Puanı Yazıldı',
+            'activity_record_skipped_points' => 'Aktivite Puanı Atlandı',
+            'activity_points_reversal' => 'Aktivite Puanı Geri Alındı',
+            'login_streak_reward' => 'Günlük Giriş Serisi Ödülü',
+            'bonus_spin_consumed' => 'Bonus Çark Hakkı Kullanıldı',
+            'extra_spin_purchased' => 'Ekstra Çark Hakkı Alındı',
+            'low_stock_alert' => 'Düşük Stok Uyarısı',
+            'audit_log_clear' => 'İşlem Kayıtları Temizlendi',
+            'points_apply' => 'Puan Ödülü Teslim Edildi',
+            'custom_reward_apply' => 'Özel Ödül Teslim Edildi',
+            'config_update' => 'Ayarlar Güncellendi',
+            'wheel_spin' => 'Çark Çevrildi',
+            'raffle_join' => 'Çekilişe Katılındı',
+            'reward_claim' => 'Ödül Alındı',
+            'reward_cancel' => 'Ödül İptal Edildi',
+            'pool_item_create' => 'Ödül Kataloğa Eklendi',
+            'pool_item_update' => 'Katalog Ödülü Güncellendi',
+            'create' => 'Oluşturuldu',
+            'update' => 'Güncellendi',
+            'delete' => 'Silindi',
+            'edit' => 'Düzenlendi',
+            'add' => 'Eklendi',
+            'remove' => 'Kaldırıldı'
+        ];
+        return $actionMap[$action] ?? eventsAdminAuditWords($action);
+    }
+}
+
+if (!function_exists('eventsAdminAuditSubjectLabel')) {
+    function eventsAdminAuditSubjectLabel(string $subjectType): string
+    {
+        $subjectMap = [
+            'activity_rule' => 'Aktivite Kuralı',
+            'bonus_spin' => 'Bonus Çark Hakkı',
+            'wheel' => 'Çark',
+            'events_config' => 'Etkinlik Ayarları',
+            'events_wheel_rewards' => 'Çark Ödülü',
+            'events_raffles' => 'Çekiliş',
+            'events_pools' => 'Ödül Havuzu',
+            'events_tasks' => 'Görev',
+            'comment' => 'Yorum',
+            'collection' => 'Koleksiyon',
+            'streak' => 'Giriş Serisi',
+            'users' => 'Kullanıcı',
+            'user_reward' => 'Kullanıcı Ödülü',
+            'pool_item' => 'Katalog Ödülü',
+            'events_audit_log' => 'İşlem Kaydı',
+            'wheel_reward' => 'Çark Ödülü',
+            'raffle' => 'Çekiliş',
+            'task' => 'Görev',
+            'wheel_spin' => 'Çark Geçmişi',
+            'wheel_spins' => 'Çark Geçmişi'
+        ];
+        return $subjectMap[$subjectType] ?? eventsAdminAuditWords(str_replace('events_', '', $subjectType));
+    }
+}
+
 if (!function_exists('eventsAdminModalShellStart')) {
     function eventsAdminModalShellStart(string $ariaLabel, array $attributes = []): void
     {
@@ -233,9 +329,7 @@ if (!function_exists('eventsAdminModalShellStart')) {
             'ui-events-admin-detail-panel',
             'ui-events-admin-modal-panel',
             'ui-events-admin-detail-overlay',
-            'ui-admin-modal-shell',
-            'ui-modal-shell',
-            'ui-panel',
+            'ui-admin-modal-overlay',
         ];
 
         $attributes = array_merge([

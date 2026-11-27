@@ -1239,6 +1239,7 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
     let operationalTimer = 0;
     let quill = null;
     let currentCampaign = config.activeCampaign || null;
+    let startPending = false;
 
     const statusLabels = {
         draft: 'Taslak', preparing: 'Alıcılar hazırlanıyor', queued: 'Sırada', sending: 'Gönderiliyor',
@@ -1247,7 +1248,7 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
     const cronStatusLabels = { success: 'Başarılı', warning: 'Uyarı', error: 'Hatalı', missing: 'Henüz çalışmadı' };
 
     const syncStartAvailability = function () {
-        const allowed = Boolean(config.canDispatch) && Boolean(config.workerEnabled);
+        const allowed = Boolean(config.canDispatch) && Boolean(config.workerEnabled) && !startPending;
         startButtons.forEach(function (button) {
             if (!button.matches('[aria-busy="true"]')) {
                 button.disabled = !allowed;
@@ -1504,7 +1505,8 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
             const enabled = (action === 'pause' && ['preparing', 'queued', 'sending'].includes(status))
                 || (action === 'resume' && status === 'paused')
                 || (action === 'cancel' && ['preparing', 'queued', 'sending', 'paused'].includes(status))
-                || (action === 'retry' && status !== '' && status !== 'cancelled' && Number(campaign?.failed_count || 0) > 0);
+                || (action === 'retry' && status !== '' && status !== 'cancelled'
+                    && Number(campaign?.failed_count || 0) > Number(campaign?.unconfirmed_count || 0));
             button.hidden = false;
             if (!button.matches('[aria-busy="true"]')) {
                 button.disabled = !enabled;
@@ -1530,6 +1532,14 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
         const bar = progressCard.querySelector('[data-bulk-progress-bar]');
         const track = progressCard.querySelector('.bulk-email-progress-track');
         const title = progressCard.querySelector('[data-bulk-progress-subject]');
+        const unconfirmed = progressCard.querySelector('[data-bulk-unconfirmed]');
+        if (unconfirmed) {
+            const count = Number(campaign.unconfirmed_count || 0);
+            unconfirmed.hidden = count === 0;
+            unconfirmed.textContent = count > 0
+                ? count.toLocaleString('tr-TR') + ' gönderimin sonucu doğrulanamadı. SMTP kayıtlarını kontrol edin.'
+                : '';
+        }
         if (statusNode) {
             statusNode.textContent = statusLabels[status] || status;
         }
@@ -1581,6 +1591,13 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
     };
 
     const submitContentAction = async function (action, button, extra) {
+        if (action === 'start') {
+            if (startPending) {
+                return null;
+            }
+            startPending = true;
+            syncStartAvailability();
+        }
         clearError();
         setBusy(button, true, action === 'test' ? 'Gönderiliyor...' : 'Kaydediliyor...');
         try {
@@ -1611,6 +1628,9 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
             window.showToast(error.message, 'error');
             return null;
         } finally {
+            if (action === 'start') {
+                startPending = false;
+            }
             setBusy(button, false);
             syncStartAvailability();
         }
@@ -1713,8 +1733,9 @@ function initBulkEmailCampaigns(adminNotificationsPageData) {
                 }
                 form.scrollIntoView({ behavior: 'smooth', block: 'start' });
             } else {
+                updateProgress(data.campaign);
                 await renderPreview(String(data.campaign.subject_template || ''), String(data.campaign.body_html_template || ''));
-                form.querySelector('.bulk-email-preview-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                progressCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
             }
         } catch (error) {
             showError(error.message);

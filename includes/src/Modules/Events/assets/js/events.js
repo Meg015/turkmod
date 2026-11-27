@@ -28,7 +28,7 @@
     var eventsRuntimeStyleBuckets = {};
 
     function eventsCspNonce() {
-        var node = document.querySelector('script[nonce], style[nonce]');
+        var node = document.getElementById('eventsRuntimeSettings');
         return node ? (node.nonce || node.getAttribute('nonce') || '') : '';
     }
 
@@ -58,30 +58,8 @@
         }).join('\n');
     }
 
-    function csrfToken() {
-        return window.publicApi.csrfToken();
-    }
-
-    function baseUri() {
-        var meta = document.querySelector('meta[name="app-base-uri"]');
-        if (meta && meta.getAttribute('content')) {
-            return meta.getAttribute('content') || '';
-        }
-
-        var script = document.querySelector('script[src*="/events/assets/js/events.js"]');
-        if (script && script.src) {
-            try {
-                var url = new URL(script.src, window.location.href);
-                var marker = '/events/assets/js/events.js';
-                var index = url.pathname.indexOf(marker);
-                if (index >= 0) {
-                    return url.origin + url.pathname.slice(0, index);
-                }
-            } catch (error) {}
-        }
-
-        var match = window.location.pathname.match(/^(.*?)(?:\/admin|\/events)(?:\/|$)/);
-        return match ? window.location.origin + match[1] : '';
+    function eventsApiUrl(endpoint) {
+        return window.eventsSettings.apiBaseUrl + '/' + endpoint;
     }
 
     function showResult(target, message, tone) {
@@ -220,7 +198,7 @@
             var daily = usagePanel.querySelector('[data-ui-events-wheel-usage-daily]');
             var hourly = usagePanel.querySelector('[data-ui-events-wheel-usage-hourly]');
             var cooldown = usagePanel.querySelector('[data-ui-events-wheel-usage-cooldown]');
-            if (daily) daily.textContent = formatWheelLimit(usage.remaining_daily);
+            if (daily) daily.textContent = formatWheelLimit(usage.remaining_rate);
             if (hourly) hourly.textContent = formatWheelLimit(usage.remaining_hourly);
             if (cooldown) cooldown.textContent = formatWheelCooldown(cooldownRemaining);
         }
@@ -228,6 +206,10 @@
         var heroCooldown = document.querySelector('[data-ui-events-wheel-usage-cooldown-hero]');
         if (heroCooldown) {
             heroCooldown.textContent = formatWheelCooldown(cooldownRemaining);
+        }
+        var heroRemaining = document.querySelector('[data-ui-events-wheel-usage-rate-hero]');
+        if (heroRemaining) {
+            heroRemaining.textContent = formatWheelLimit(usage.remaining_rate);
         }
 
         var badge = document.querySelector('[data-ui-events-wheel-ready-badge]');
@@ -240,7 +222,7 @@
 
         var button = spinButton || document.querySelector('[data-ui-events-spin]');
         if (button && button.dataset.uiEventsSpinPending !== '1') {
-            button.disabled = !canSpinNow;
+            button.disabled = !canSpinNow || button.hasAttribute('data-ui-events-spin-unavailable');
             var label = button.querySelector('.ui-events-wheel-spin-btn-text');
             if (label) {
                 if (cooldownRemaining > 0) {
@@ -252,6 +234,7 @@
                 } else {
                     label.textContent = 'Çevir';
                 }
+                button.setAttribute('aria-label', label.textContent);
             }
         }
     }
@@ -278,13 +261,14 @@
             var button = document.querySelector('[data-ui-events-spin]');
             var canSpinNow = usagePanel.dataset.uiEventsCanSpinNow === '1' && remaining <= 0;
             if (button && button.dataset.uiEventsSpinPending !== '1') {
-                button.disabled = !canSpinNow;
+                button.disabled = !canSpinNow || button.hasAttribute('data-ui-events-spin-unavailable');
                 var label = button.querySelector('.ui-events-wheel-spin-btn-text');
                 if (label && remaining <= 0 && canSpinNow) {
                     label.textContent = 'Çevir';
                 } else if (label && remaining > 0) {
                     label.textContent = 'Bekle';
                 }
+                if (label) button.setAttribute('aria-label', label.textContent);
             }
 
             var badge = document.querySelector('[data-ui-events-wheel-ready-badge]');
@@ -518,15 +502,15 @@
     }
 
     function confirmElement(element) {
-        if (!element || element.dataset.eventsConfirm === undefined) {
+        if (!element.hasAttribute('data-ui-events-confirm')) {
             return Promise.resolve(true);
         }
         return showEventsConfirm({
-            title: element.dataset.eventsConfirmTitle || 'İşlemi onayla',
-            message: element.dataset.eventsConfirm || 'Bu işlem uygulanacak.',
-            confirmLabel: element.dataset.eventsConfirmOk || 'Onayla',
-            cancelLabel: element.dataset.eventsConfirmCancel || 'Vazgeç',
-            tone: element.dataset.eventsConfirmTone || 'primary'
+            title: element.dataset.uiEventsConfirmTitle,
+            message: element.dataset.uiEventsConfirm,
+            confirmLabel: element.dataset.uiEventsConfirmOk,
+            cancelLabel: element.dataset.uiEventsConfirmCancel,
+            tone: element.dataset.uiEventsConfirmTone
         });
     }
 
@@ -534,8 +518,8 @@
         window.showToast(message, type || 'info', duration);
     }
 
-    async function postJson(url, payload) {
-        return window.publicFetchJson(url, {
+    async function postJson(endpoint, payload) {
+        return window.publicFetchJson(eventsApiUrl(endpoint), {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
@@ -602,7 +586,7 @@
             rules.push('[data-ui-events-progress-id="' + eventsCssString(progressId) + '"]{width:' + percent + '%;}');
             bar.setAttribute('aria-valuenow', String(percent));
         });
-        setEventsRuntimeStyleBucket('progress', rules);
+        if (rules.length > 0) setEventsRuntimeStyleBucket('progress', rules);
     }
 
     function readEventFloat(element, name, fallback) {
@@ -695,12 +679,13 @@
     }
 
     function animateCountUps() {
+        if (!eventsSettingBool('animationsEnabled', true) || prefersReducedMotion()) return;
         document.querySelectorAll('[data-ui-events-countup]').forEach(function (el) {
-            var target = parseInt(el.textContent.replace(/[^\d]/g, ''), 10);
+            var target = parseInt(el.textContent.replace(/[^\d-]/g, ''), 10);
             if (Number.isNaN(target)) return;
 
             var prefix = el.textContent.startsWith('+') ? '+' : '';
-            var duration = prefersReducedMotion() ? 0 : 800;
+            var duration = 800;
             var startTime = null;
 
             var step = function (timestamp) {
@@ -763,6 +748,7 @@
     var eventsWheelAudioContext = null;
 
     function fireGuaranteedConfetti(isPremium) {
+        if (!eventsSettingBool('animationsEnabled', true) || prefersReducedMotion()) return;
         var result = document.querySelector('[data-ui-events-result]');
         if (!result) {
             return;
@@ -817,10 +803,6 @@
         });
     }
 
-    function wheelSpinSpeedLevel() {
-        return eventsSettingNumber('wheelSpinSpeedLevel', 5, 1, 10);
-    }
-
     function wheelSpinDurationMs() {
         if (window.eventsSettings && window.eventsSettings.wheelSpinDurationMs !== undefined) {
             return eventsSettingNumber('wheelSpinDurationMs', 7500, 4000, 10300);
@@ -839,22 +821,9 @@
         return Math.max(0, durationMs - (Date.now() - startedAt));
     }
 
-    function easeOutQuart(progress) {
-        var p = 1 - progress;
-        return 1 - (p * p * p * p);
-    }
+    function updateWheelSpin(wheel, rewardId) {
+        if (!wheel) return { totalDegrees: 0, actualDurationMs: 0 };
 
-    function updateWheelSpin(wheel) {
-        if (!wheel) return { totalDegrees: 0, actualDurationMs: 5000 };
-
-        if (wheel._eventsSpinFrame) {
-            window.cancelAnimationFrame(wheel._eventsSpinFrame);
-            wheel._eventsSpinFrame = null;
-        }
-        if (wheel._eventsSpinAnimation && typeof wheel._eventsSpinAnimation.cancel === 'function') {
-            wheel._eventsSpinAnimation.cancel();
-            wheel._eventsSpinAnimation = null;
-        }
         if (wheel._eventsSpinFinishTimer) {
             window.clearTimeout(wheel._eventsSpinFinishTimer);
             wheel._eventsSpinFinishTimer = null;
@@ -864,17 +833,32 @@
             wheel._eventsSpinAnimationEnd = null;
         }
 
-        var speedLevel = wheelSpinSpeedLevel();
-        var actualDurationMs = wheelSpinDurationMs();
-        var totalDegrees = 4320;
+        var inner = wheel.querySelector('[data-ui-events-wheel-inner]');
+        var rewardSlice = Array.from(wheel.querySelectorAll('[data-ui-events-wheel-reward-id]')).find(function (slice) {
+            return slice.dataset.uiEventsWheelRewardId === String(rewardId);
+        });
+        var startDegrees = readEventFloat(wheel, 'data-ui-events-rotation', 0) % 360;
+        // Slice 0 starts under the pointer. Rotate clockwise to bring the winning slice up.
+        var sliceIndex = rewardSlice ? wheelUsageNumber(rewardSlice.dataset.uiEventsWheelIndex, 0) : 0;
+        var sliceDegrees = inner ? readEventFloat(inner, 'data-ui-events-deg-per-slice', 0) : 0;
+        var targetDegrees = rewardSlice ? (360 - (sliceIndex * sliceDegrees) % 360) % 360 : startDegrees;
+        var totalDegrees = 4320 + (targetDegrees - startDegrees + 360) % 360;
+        var actualDurationMs = rewardSlice && eventsSettingBool('animationsEnabled', true) && !prefersReducedMotion()
+            ? wheelSpinDurationMs()
+            : 0;
 
-        wheel.classList.remove('is-settled', 'is-spinning');
-        for (var speedIndex = 1; speedIndex <= 10; speedIndex++) {
-            wheel.classList.remove('ui-events-wheel-speed-' + speedIndex);
+        setEventsRuntimeStyleBucket('wheel-spin', [
+            '[data-ui-events-wheel]{--ui-events-spin-start:' + startDegrees + 'deg;'
+                + '--ui-events-spin-end:' + (startDegrees + totalDegrees) + 'deg;'
+                + '--ui-events-spin-position:' + targetDegrees + 'deg;'
+                + '--ui-events-spin-duration:' + actualDurationMs + 'ms;}'
+        ]);
+        wheel.dataset.uiEventsRotation = String(targetDegrees);
+        if (actualDurationMs === 0) {
+            wheel.classList.add('is-settled');
+            return { totalDegrees: 0, actualDurationMs: 0 };
         }
-        wheel.setAttribute('data-ui-events-rotation', String(totalDegrees));
-        void wheel.offsetWidth;
-        wheel.classList.add('ui-events-wheel-speed-' + speedLevel);
+        wheel.classList.remove('is-settled');
         wheel.classList.add('is-spinning');
 
         var spinFinished = false;
@@ -882,11 +866,7 @@
             if (spinFinished) return;
             spinFinished = true;
             wheel.classList.remove('is-spinning');
-            for (var finishSpeedIndex = 1; finishSpeedIndex <= 10; finishSpeedIndex++) {
-                wheel.classList.remove('ui-events-wheel-speed-' + finishSpeedIndex);
-            }
             wheel.classList.add('is-settled');
-            wheel._eventsSpinAnimation = null;
             if (wheel._eventsSpinAnimationEnd) {
                 wheel.removeEventListener('animationend', wheel._eventsSpinAnimationEnd);
                 wheel._eventsSpinAnimationEnd = null;
@@ -913,7 +893,11 @@
         if (!AudioContextCtor) return null;
 
         if (!eventsWheelAudioContext) {
-            eventsWheelAudioContext = new AudioContextCtor();
+            try {
+                eventsWheelAudioContext = new AudioContextCtor();
+            } catch (error) {
+                return null;
+            }
         }
 
         return eventsWheelAudioContext;
@@ -1156,54 +1140,61 @@
         };
 
         try {
-            var data = await postJson(baseUri() + '/events/api/wheel-spin', {_token: csrfToken()});
+            var data = await postJson('wheel-spin');
             var reward = data.reward || {};
             mergeWheelSettings(data.wheel_settings);
 
             var spinStartedAt = Date.now();
             showResult(result, 'Çark dönüyor...', 'info');
             
-            var spinInfo = updateWheelSpin(wheel);
+            var spinInfo = updateWheelSpin(wheel, reward.id);
             var totalDegrees = spinInfo.totalDegrees;
             var actualDurationMs = spinInfo.actualDurationMs;
             
-            playWheelTrr(actualDurationMs, totalDegrees, wheel);
-
             setTimeout(function () {
                 renderWheelResultCard(result, reward, data);
-                applyWheelUsageState(data.wheel_usage, spinButton);
                 releaseSpinLock(data.wheel_usage ? !wheelUsageCanSpinNow(data.wheel_usage) : false);
-
-                playWheelResultSound();
+                applyWheelUsageState(data.wheel_usage, spinButton);
 
                 var isPremium = reward && (reward.is_premium === true || reward.is_premium === 1 || reward.is_premium === '1');
                 fireGuaranteedConfetti(isPremium);
                 eventsToast('Kazandınız: ' + (reward.name || 'Ödül'), 'success');
+                playWheelResultSound();
             }, remainingSpinDelay(spinStartedAt, actualDurationMs));
         } catch (error) {
             var errorMessage = error.message || '\u00C7ark \u00E7evrilemedi.';
             showResult(result, errorMessage, 'error');
             eventsToast(errorMessage, 'error');
-            if (error.data && error.data.wheel_usage) {
-                applyWheelUsageState(error.data.wheel_usage, spinButton);
+            var usage = error.data && error.data.wheel_usage;
+            releaseSpinLock(usage ? !wheelUsageCanSpinNow(usage) : false);
+            applyWheelUsageState(usage, spinButton);
+            return;
+        }
+        if (actualDurationMs > 0) {
+            try {
+                playWheelTrr(actualDurationMs, totalDegrees, wheel);
+            } catch (error) {
+                // The result is already scheduled if audio is unavailable.
             }
-            releaseSpinLock(error.data && error.data.wheel_usage ? !wheelUsageCanSpinNow(error.data.wheel_usage) : false);
         }
     }, true);
 
     document.addEventListener('click', async function (event) {
         var joinButton = event.target.closest('[data-ui-events-raffle-join]');
-        if (!joinButton) return;
+        if (!joinButton || joinButton.disabled) return;
 
+        var raffleCard = joinButton.closest('.ui-events-raffle-card');
         joinButton.disabled = true;
         try {
-            var data = await postJson(baseUri() + '/events/api/raffle-join', {
-                _token: csrfToken(),
+            var data = await postJson('raffle-join', {
                 raffle_id: joinButton.getAttribute('data-ui-events-raffle-join')
             });
-            joinButton.textContent = 'Katılım alındı';
-            joinButton.classList.add('is-disabled');
-            var raffleCard = joinButton.closest('.ui-events-raffle-card');
+            var remaining = data.entry ? Number(data.entry.remaining_entries) : 0;
+            var ended = raffleCard?.querySelector('.ui-events-raffle-countdown.is-finished');
+            joinButton.disabled = !(remaining > 0) || !!ended;
+            joinButton.textContent = ended ? 'Süre doldu' : (joinButton.disabled ? 'Katılım alındı' : 'Tekrar katıl');
+            var feedback = raffleCard?.querySelector('[data-ui-events-inline-status]');
+            if (feedback) feedback.hidden = true;
             if (raffleCard) {
                 raffleCard.classList.add('is-just-joined');
                 var participation = raffleCard.querySelector('.ui-events-raffle-participation-state');
@@ -1211,54 +1202,64 @@
                 var entryCount = raffleCard.querySelector('[data-ui-events-raffle-entry-count]');
                 if (entryCount) {
                     var currentCount = parseInt(entryCount.textContent, 10) || 0;
-                    entryCount.textContent = String(currentCount + 1);
+                    var totalCount = data.entry && data.entry.entry_count;
+                    entryCount.textContent = String(Number.isInteger(totalCount) ? totalCount : currentCount + 1);
                 }
-                var remaining = data.entry && data.entry.remaining_entries !== undefined ? data.entry.remaining_entries : null;
-                if (remaining !== null) {
+                if (Number.isFinite(remaining)) {
                     var limit = raffleCard.querySelector('[data-ui-events-raffle-limit]');
                     if (limit) limit.textContent = 'Kalan hakkın: ' + remaining;
                 }
             }
             eventsToast('Çekilişe başarıyla katıldınız.', 'success');
         } catch (error) {
-            joinButton.disabled = false;
+            joinButton.disabled = !!raffleCard?.querySelector('.ui-events-raffle-countdown.is-finished')
+                || error.code === 'raffle_entry_limit' || error.code === 'raffle_outside_dates' || error.code === 'raffle_not_active';
             renderInlineStatus(inlineStatusForAction(joinButton), error.message, 'error');
             eventsToast(error.message, 'error');
         }
     });
 
+    var rewardClaimInFlight = false;
     document.addEventListener('click', async function (event) {
         var claimButton = event.target.closest('[data-ui-events-claim-reward]');
-        if (!claimButton) return;
+        if (!claimButton || claimButton.disabled || rewardClaimInFlight) return;
 
-        var confirmed = await confirmElement(claimButton);
-        if (!confirmed) return;
-
-        claimButton.disabled = true;
+        rewardClaimInFlight = true;
         try {
-            await postJson(baseUri() + '/events/api/claim-reward', {
-                _token: csrfToken(),
+            if (!(await confirmElement(claimButton))) return;
+            claimButton.disabled = true;
+            await postJson('claim-reward', {
                 reward_id: claimButton.getAttribute('data-ui-events-claim-reward')
             });
             claimButton.textContent = 'Teslim edildi';
             claimButton.classList.add('is-disabled');
+            claimButton.closest('.ui-events-reward-item')?.classList.remove('is-pending-gift');
+            document.querySelectorAll('[data-ui-events-pending-rewards]').forEach(function (count) {
+                var pending = Math.max(0, Number(count.textContent) - 1);
+                count.textContent = String(pending);
+                if (count.classList.contains('ui-events-badge-dot')) {
+                    count.hidden = pending === 0;
+                    count.title = pending + ' Bekleyen Ödül';
+                }
+            });
             renderInlineStatus(inlineStatusForAction(claimButton), 'Teslim edildi', 'success');
             eventsToast('Ödül teslim edildi.', 'success');
         } catch (error) {
             claimButton.disabled = false;
             renderInlineStatus(inlineStatusForAction(claimButton), error.message, 'error');
             eventsToast(error.message, 'error');
+        } finally {
+            rewardClaimInFlight = false;
         }
     });
 
     document.addEventListener('click', async function (event) {
         var taskButton = event.target.closest('[data-ui-events-task-claim]');
-        if (!taskButton) return;
+        if (!taskButton || taskButton.disabled) return;
 
         taskButton.disabled = true;
         try {
-            await postJson(baseUri() + '/events/api/task-claim', {
-                _token: csrfToken(),
+            await postJson('task-claim', {
                 task_id: taskButton.getAttribute('data-ui-events-task-claim'),
                 period_key: taskButton.getAttribute('data-ui-events-period') || ''
             });
@@ -1276,26 +1277,26 @@
             eventsToast(error.message, 'error');
         }
     });
-    function pollToastNotifications() {
-        window.publicFetchJson(baseUri() + '/events/api/notifications?toast_poll=1', {
-            notifyError: false
-        })
-            .then(function(data) {
-                if (data && data.success && data.payload && Array.isArray(data.payload.toasts)) {
-                    data.payload.toasts.forEach(function(toast) {
-                        var typeMap = {
-                            'reward_claimed': 'success',
-                            'raffle_win': 'success',
-                            'wheel_win': 'success',
-                            'task_completed': 'success',
-                            'default': 'info'
-                        };
-                        var type = typeMap[toast.type] || 'success';
-                        eventsToast(toast.message || toast.title, type);
-                    });
-                }
-            })
-            .catch(function(err) {});
+    var notificationPollPending = false;
+    async function pollToastNotifications() {
+        if (document.hidden || notificationPollPending) return;
+
+        notificationPollPending = true;
+        try {
+            var data = await window.publicFetchJson(eventsApiUrl('notifications?toast_poll=1'), {
+                notifyError: false
+            });
+            var successTypes = ['reward_claimed', 'raffle_win', 'wheel_win', 'task_completed'];
+            if (Array.isArray(data.toasts)) {
+                data.toasts.forEach(function (toast) {
+                    eventsToast(toast.message || toast.title, successTypes.includes(toast.type) ? 'success' : 'info');
+                });
+            }
+        } catch (error) {
+            // A background request can be retried at the next interval.
+        } finally {
+            notificationPollPending = false;
+        }
     }
 
     // Start polling using dynamic interval
@@ -1304,57 +1305,12 @@
     // Do an initial poll after a short delay
     setTimeout(pollToastNotifications, 2000);
 
-    // --- PUAN HISTORY FILTERING ---
-    var filterButtons = document.querySelectorAll('.ui-events-filter-btn');
-    var historyList = document.getElementById('ui-events-history-list');
-
-    if (filterButtons.length > 0 && historyList) {
-        filterButtons.forEach(function(btn) {
-            btn.addEventListener('click', function() {
-                var filter = this.getAttribute('data-filter');
-                var now = new Date();
-                var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-                var weekStart = new Date(now);
-                weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-                var monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-
-                // Update active button
-                filterButtons.forEach(function(b) { b.classList.remove('is-active'); });
-                btn.classList.add('is-active');
-
-                // Filter history items
-                var items = historyList.querySelectorAll('[data-history-date]');
-                items.forEach(function(item) {
-                    var dateStr = item.getAttribute('data-history-date');
-                    var itemDate = new Date(dateStr);
-                    var show = false;
-
-                    if (filter === 'all') {
-                        show = true;
-                    } else if (filter === 'today') {
-                        show = itemDate >= todayStart && itemDate < new Date(todayStart.getTime() + 86400000);
-                    } else if (filter === 'week') {
-                        var weekEnd = new Date(weekStart.getTime() + 604800000);
-                        show = itemDate >= weekStart && itemDate < weekEnd;
-                    } else if (filter === 'month') {
-                        var monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-                        show = itemDate >= monthStart && itemDate < monthEnd;
-                    }
-
-                    item.hidden = !show;
-                });
-            });
-        });
-    }
-
     // --- REALTIME COUNTDOWNS ---
     function updateRaffleCountdowns() {
         document.querySelectorAll('[data-ui-events-countdown]').forEach(function (el) {
-            var dateStr = el.getAttribute('data-ui-events-countdown');
-            if (!dateStr) return;
-
-            var targetTime = new Date(dateStr.replace(' ', 'T')).getTime();
-            if (Number.isNaN(targetTime)) return;
+            if (el.classList.contains('is-finished')) return;
+            var targetTime = Number(el.dataset.uiEventsCountdown);
+            if (!Number.isFinite(targetTime)) return;
 
             var diff = targetTime - Date.now();
             var textEl = el.querySelector('.ui-events-countdown-text');
@@ -1364,6 +1320,11 @@
                 textEl.textContent = 'Süre doldu';
                 el.classList.remove('is-urgent');
                 el.classList.add('is-finished');
+                var joinButton = el.closest('.ui-events-raffle-card')?.querySelector('[data-ui-events-raffle-join]');
+                if (joinButton && !joinButton.disabled) {
+                    joinButton.disabled = true;
+                    joinButton.textContent = 'Süre doldu';
+                }
                 return;
             }
 

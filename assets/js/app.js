@@ -452,8 +452,7 @@ window.addEventListener('unhandledrejection', (event) => {
             event.preventDefault();
             const button = form.querySelector('button[type="submit"]');
             const topicId = form.dataset.topicId || button?.dataset.topicId;
-            const slug = form.action;
-            this.toggle({ button, topicId, fallbackUrl: slug });
+            this.toggle({ button, topicId });
         }
 
         handleClick(event) {
@@ -463,7 +462,7 @@ window.addEventListener('unhandledrejection', (event) => {
             this.toggle({ button, topicId: button.dataset.favoriteTopicId });
         }
 
-        async toggle({ button, topicId, fallbackUrl }) {
+        async toggle({ button, topicId }) {
             if (!button) return;
             topicId = String(topicId || getFavoriteTopicId(button) || '');
             const previous = optimistic.captureFavorite(button);

@@ -82,7 +82,7 @@ if ($ready && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     }
 }
 
-eventsAdminStyles($baseUri ?? '');
+$eventsAdminAssets = eventsAdminAssets();
 $raffles = [];
 $pools = [];
 $editRaffle = null;
@@ -276,10 +276,7 @@ $renderRaffleForm = static function (array $raffle, array $selectedItemIds, stri
     <?php
 };
 ?>
-<div data-ui-events-wheel-ajax-root>
 <div class="ui-events-admin-page ui-events-admin-console ui-section" data-ui-events-admin-page="raffles">
-    <?php eventsAdminTabs($baseUri ?? ''); ?>
-    <?php eventsAdminSetupNotice($ready); ?>
     <?php
     eventsAdminPageHero(
         'Çekiliş Yönetimi',
@@ -287,6 +284,8 @@ $renderRaffleForm = static function (array $raffle, array $selectedItemIds, stri
         'bi-ticket-perforated'
     );
     ?>
+    <?php eventsAdminTabs($baseUri ?? ''); ?>
+    <?php eventsAdminSetupNotice($ready); ?>
 
     <div class="admin-card ui-events-admin-panel ui-events-rules-master-shell ui-events-admin-master-card ui-events-raffles-master-shell ui-section ui-panel ui-card">
         <div class="card-body ui-events-rules-master-body ui-events-admin-master-body ui-events-raffles-master-body ui-panel__body">
@@ -294,11 +293,11 @@ $renderRaffleForm = static function (array $raffle, array $selectedItemIds, stri
 
             <div class="ui-events-master-actionbar ui-events-admin-actionbar ui-events-wheel-section-tabs ui-cluster" data-ui-events-wheel-toolbar data-ui-events-admin-component="actionbar">
                 <div class="ui-events-app-nav ui-events-app-nav-minimal ui-events-admin-tablist" aria-label="Çekiliş yönetimi menüsü">
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" role="tab" aria-selected="true" aria-controls="ui-events-admin-tab-raffle-management" data-ui-events-tab="management" data-ui-events-wheel-ajax-link>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=management') ?>" class="ui-admin-btn ui-admin-btn-primary ui-events-admin-tab" aria-current="page">
                         <i class="bi bi-sliders"></i> Çekiliş Yönetimi
                     </a>
                     <button class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" type="button" data-ui-events-raffle-new="new"><i class="bi bi-plus-lg"></i> Yeni Çekiliş</button>
-                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=draw') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab" role="tab" aria-selected="false" aria-controls="ui-events-admin-tab-raffle-draw" data-ui-events-tab="draw" data-ui-events-wheel-ajax-link><i class="bi bi-shuffle"></i> Çekiliş Çekimi</a>
+                    <a href="<?= htmlspecialchars(rtrim($baseUri ?? '', '/') . '/admin/events-raffles.php?tab=draw') ?>" class="ui-admin-btn ui-admin-btn-outline ui-events-admin-tab"><i class="bi bi-shuffle"></i> Çekiliş Çekimi</a>
                 </div>
             </div>
 
@@ -345,7 +344,7 @@ $renderRaffleForm = static function (array $raffle, array $selectedItemIds, stri
                     <?php endif; ?>
                 </div>
 
-                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-raffle-detail-panel ui-admin-modal-shell ui-modal-shell ui-panel" data-ui-events-raffle-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Cekilis ayarlari" hidden>
+                <div class="ui-events-rule-detail-panel ui-events-admin-detail-panel ui-events-admin-modal-panel ui-events-admin-detail-overlay ui-events-raffle-detail-panel ui-admin-modal-overlay" data-ui-events-raffle-modal data-ui-events-admin-modal role="dialog" aria-modal="true" aria-label="Çekiliş ayarları" hidden>
                     <?php $renderRaffleForm($newRaffle, [], 'new', $initialRaffleKey === 'new', $pools, (string)($baseUri ?? ''), $raffleDateInput); ?>
                     <?php foreach ($raffles as $raffle): ?>
                         <?php $raffleId = (int)$raffle['id']; ?>
@@ -356,6 +355,4 @@ $renderRaffleForm = static function (array $raffle, array $selectedItemIds, stri
             </div>
         </div>
     </div>
-</div>
-
 </div>

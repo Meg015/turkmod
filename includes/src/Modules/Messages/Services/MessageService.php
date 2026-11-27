@@ -495,6 +495,7 @@ final class MessageService
         }
 
         $updatedThreads = 0;
+        $readBoundaries = [];
         $nowSql = $this->schema->nowSql($pdo);
         $update = $pdo->prepare("
             UPDATE message_thread_participants
@@ -503,6 +504,7 @@ final class MessageService
                 updated_at = {$nowSql}
             WHERE thread_id = :thread_id
               AND user_id = :user_id
+              AND (last_read_message_id IS NULL OR last_read_message_id < :read_boundary)
         ");
 
         foreach ($rows as $row) {
@@ -514,7 +516,11 @@ final class MessageService
             $currentCursor = isset($row['last_read_message_id']) ? (int) $row['last_read_message_id'] : 0;
             $maxOtherMessageId = isset($row['max_other_message_id']) ? (int) $row['max_other_message_id'] : 0;
 
-            if ($threadId <= 0 || $maxOtherMessageId <= 0 || $maxOtherMessageId <= $currentCursor) {
+            if ($threadId <= 0) {
+                continue;
+            }
+            $readBoundaries[$threadId] = max($currentCursor, $maxOtherMessageId);
+            if ($maxOtherMessageId <= $currentCursor) {
                 continue;
             }
 
@@ -522,12 +528,16 @@ final class MessageService
                 'last_read_message_id' => $maxOtherMessageId,
                 'thread_id' => $threadId,
                 'user_id' => $userId,
+                'read_boundary' => $maxOtherMessageId,
             ]);
             if ($update->rowCount() > 0) {
                 $updatedThreads++;
             }
         }
 
+        foreach (array_chunk($readBoundaries, 100, true) as $boundaries) {
+            $this->markThreadsNotificationsRead($pdo, $userId, $boundaries);
+        }
         return $updatedThreads;
     }
 
@@ -567,90 +577,105 @@ final class MessageService
      */
     public function clearThreadForUser(PDO $pdo, int $threadId, int $userId): array
     {
-        $failure = [
-            'success' => false,
-            'message' => 'Sohbet bulunamadi.',
-            'thread_id' => 0,
-            'cleared_through_message_id' => 0,
+        $result = $this->clearThreadsForUser($pdo, [$threadId], $userId);
+
+        return [
+            'success' => $result['success'],
+            'message' => $result['message'],
+            'thread_id' => $result['success'] ? $threadId : 0,
+            'cleared_through_message_id' => $result['boundaries'][$threadId] ?? 0,
         ];
+    }
 
-        if ($threadId <= 0 || $userId <= 0 || !$this->isSchemaReady($pdo)) {
+    /**
+     * @param list<int> $threadIds
+     * @return array{success:bool,message:string,boundaries:array<int,int>}
+     */
+    public function clearThreadsForUser(PDO $pdo, array $threadIds, int $userId): array
+    {
+        $failure = ['success' => false, 'message' => 'Sohbet bulunamadı.', 'boundaries' => []];
+        if ($userId <= 0 || $threadIds === [] || count($threadIds) > 100 || !$this->isSchemaReady($pdo)) {
             return $failure;
         }
-
-        $participant = $this->participantForThread($pdo, $threadId, $userId);
-        if ($participant === null) {
-            return $failure;
+        foreach ($threadIds as $threadId) {
+            if (!is_int($threadId) || $threadId <= 0) {
+                return $failure;
+            }
         }
+        $threadIds = array_values(array_unique($threadIds));
+        sort($threadIds, SORT_NUMERIC);
 
-        $ownsTransaction = false;
+        $placeholders = implode(',', array_fill(0, count($threadIds), '?'));
+        $ownsTransaction = !$pdo->inTransaction();
         try {
-            if (!$pdo->inTransaction()) {
-                $pdo->beginTransaction();
-                $ownsTransaction = true;
+            $ownsTransaction ? $pdo->beginTransaction() : $pdo->exec('SAVEPOINT message_clear_batch');
+            $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+            $participants = $pdo->prepare("
+                SELECT thread_id, cleared_through_message_id
+                FROM message_thread_participants
+                WHERE user_id = ? AND thread_id IN ({$placeholders})
+                ORDER BY thread_id{$lock}
+            ");
+            $participants->execute([$userId, ...$threadIds]);
+            $previousBoundaries = $participants->fetchAll(PDO::FETCH_KEY_PAIR);
+            if (count($previousBoundaries) !== count($threadIds)) {
+                $ownsTransaction ? $pdo->rollBack() : $pdo->exec('RELEASE SAVEPOINT message_clear_batch');
+                return $failure;
             }
 
-            $latestMessageId = $this->latestMessageId($pdo, $threadId);
-            $clearedThroughMessageId = max(
-                $latestMessageId,
-                (int) ($participant['cleared_through_message_id'] ?? 0),
-            );
+            $latestMessages = $pdo->prepare("
+                SELECT thread_id, MAX(id)
+                FROM message_messages
+                WHERE thread_id IN ({$placeholders})
+                GROUP BY thread_id
+            ");
+            $latestMessages->execute($threadIds);
+            $latestIds = $latestMessages->fetchAll(PDO::FETCH_KEY_PAIR);
             $nowSql = $this->schema->nowSql($pdo);
             $update = $pdo->prepare("
                 UPDATE message_thread_participants
-                SET cleared_through_message_id = :cleared_through_message_id,
-                    last_read_message_id = :last_read_message_id,
+                SET cleared_through_message_id = ?,
+                    last_read_message_id = ?,
                     last_read_at = {$nowSql},
                     typing_at = NULL,
                     updated_at = {$nowSql}
-                WHERE thread_id = :thread_id
-                  AND user_id = :user_id
+                WHERE thread_id = ? AND user_id = ?
             ");
-            $update->bindValue(':cleared_through_message_id', $clearedThroughMessageId, PDO::PARAM_INT);
-            if ($clearedThroughMessageId > 0) {
-                $update->bindValue(':last_read_message_id', $clearedThroughMessageId, PDO::PARAM_INT);
-            } else {
-                $update->bindValue(':last_read_message_id', null, PDO::PARAM_NULL);
+            $boundaries = [];
+            foreach ($threadIds as $threadId) {
+                $boundary = max((int) ($latestIds[$threadId] ?? 0), (int) $previousBoundaries[$threadId]);
+                $update->execute([$boundary, $boundary > 0 ? $boundary : null, $threadId, $userId]);
+                $boundaries[$threadId] = $boundary;
             }
-            $update->bindValue(':thread_id', $threadId, PDO::PARAM_INT);
-            $update->bindValue(':user_id', $userId, PDO::PARAM_INT);
-            $update->execute();
-
-            if ($ownsTransaction) {
-                $pdo->commit();
-            }
-
-            $this->broadcastToWebSocket($userId, [
-                'type' => 'thread_cleared',
-                'thread_id' => $threadId,
-                'user_id' => $userId,
-            ]);
-
-            return [
-                'success' => true,
-                'message' => 'Sohbet mesaj listenizden kalıcı olarak silindi.',
-                'thread_id' => $threadId,
-                'cleared_through_message_id' => $clearedThroughMessageId,
-            ];
+            $ownsTransaction ? $pdo->commit() : $pdo->exec('RELEASE SAVEPOINT message_clear_batch');
         } catch (Throwable $exception) {
-            if ($ownsTransaction && $pdo->inTransaction()) {
-                $pdo->rollBack();
+            if ($pdo->inTransaction()) {
+                if ($ownsTransaction) {
+                    $pdo->rollBack();
+                } else {
+                    $pdo->exec('ROLLBACK TO SAVEPOINT message_clear_batch');
+                    $pdo->exec('RELEASE SAVEPOINT message_clear_batch');
+                }
             }
             if (function_exists('appLogException')) {
-                appLogException($exception, [
-                    'source' => 'MessageService::clearThreadForUser',
-                    'thread_id' => $threadId,
-                    'user_id' => $userId,
-                ]);
+                appLogException($exception, ['source' => 'MessageService::clearThreadsForUser', 'user_id' => $userId]);
             }
-
-            return [
-                'success' => false,
-                'message' => 'Sohbet silinemedi.',
-                'thread_id' => 0,
-                'cleared_through_message_id' => 0,
-            ];
+            return ['success' => false, 'message' => 'Sohbet silinemedi.', 'boundaries' => []];
         }
+
+        $this->markThreadsNotificationsRead($pdo, $userId, $boundaries);
+        if ($ownsTransaction) {
+            $event = count($threadIds) === 1
+                ? ['type' => 'thread_cleared', 'thread_id' => $threadIds[0]]
+                : ['type' => 'threads_cleared', 'thread_ids' => $threadIds];
+            $this->broadcastToWebSocket($userId, $event + ['user_id' => $userId]);
+        }
+
+        return [
+            'success' => true,
+            'message' => count($threadIds) === 1 ? 'Sohbet mesaj listenizden silindi.' : 'Seçili sohbetler mesaj listenizden silindi.',
+            'boundaries' => $boundaries,
+        ];
     }
 
     /**
@@ -803,7 +828,7 @@ final class MessageService
         );
         $unreadCount = $this->countUnreadMessages($pdo, $threadId, $userId, $currentCursor);
         if ($unreadCount <= 0) {
-            $this->markThreadNotificationsRead($pdo, $threadId, $userId, $currentCursor);
+            $this->markThreadsNotificationsRead($pdo, $userId, [$threadId => $currentCursor]);
             return 0;
         }
 
@@ -820,39 +845,46 @@ final class MessageService
                 updated_at = {$nowSql}
             WHERE thread_id = :thread_id
               AND user_id = :user_id
+              AND (last_read_message_id IS NULL OR last_read_message_id < :read_boundary)
         ");
         $update->execute([
             'last_read_message_id' => $latestMessageId,
             'thread_id' => $threadId,
             'user_id' => $userId,
+            'read_boundary' => $latestMessageId,
         ]);
 
-        $this->markThreadNotificationsRead($pdo, $threadId, $userId, $latestMessageId);
+        $this->markThreadsNotificationsRead($pdo, $userId, [$threadId => $latestMessageId]);
 
         return $unreadCount;
     }
 
-    private function markThreadNotificationsRead(PDO $pdo, int $threadId, int $userId, int $readCursor): void
+    /** @param array<int,int> $boundaries */
+    private function markThreadsNotificationsRead(PDO $pdo, int $userId, array $boundaries): void
     {
-        if ($readCursor <= 0) return;
+        $boundaries = array_filter($boundaries, static fn (int $cursor): bool => $cursor > 0);
+        if ($boundaries === []) return;
+
+        $placeholders = implode(',', array_fill(0, count($boundaries), '?'));
         try {
-            $stmt = $pdo->prepare("SELECT n.id, n.dedupe_key FROM notifications n
+            $stmt = $pdo->prepare("SELECT n.id, n.entity_id, n.dedupe_key FROM notifications n
                 WHERE n.user_id = ? AND n.event_key = 'direct_message_received'
-                  AND n.entity_type = 'message_thread' AND n.entity_id = ?
+                  AND n.entity_type = 'message_thread' AND n.entity_id IN ({$placeholders})
                   AND NOT EXISTS (SELECT 1 FROM notification_reads nr WHERE nr.notification_id = n.id AND nr.user_id = ?)");
-            $stmt->execute([$userId, $threadId, $userId]);
+            $stmt->execute([$userId, ...array_keys($boundaries), $userId]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
             if ($rows === []) return;
             $insert = $pdo->prepare($this->schema->insertIgnorePrefix($pdo) . ' INTO notification_reads (notification_id, user_id) VALUES (?, ?)');
             foreach ($rows as $row) {
                 // A concurrently arriving message must remain unread until it is fetched.
                 $key = (string) ($row['dedupe_key'] ?? '');
+                $readCursor = $boundaries[(int) $row['entity_id']];
                 if (preg_match('/^direct_message_received:(\d+)$/', $key, $match) && (int) $match[1] > $readCursor) continue;
                 $insert->execute([(int) $row['id'], $userId]);
             }
         } catch (Throwable $exception) {
             if (function_exists('appLogException')) {
-                appLogException($exception, ['source' => 'MessageService notification read sync', 'thread_id' => $threadId]);
+                appLogException($exception, ['source' => 'MessageService notification read sync', 'user_id' => $userId]);
             }
         }
     }

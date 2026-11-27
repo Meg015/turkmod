@@ -40,6 +40,12 @@ CREATE TABLE `admin_action_log` (
   CONSTRAINT `admin_action_log_reverted_by_foreign` FOREIGN KEY (`reverted_by`) REFERENCES `users` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE `admin_log_cleanup_state` (
+  `id` tinyint(3) unsigned NOT NULL,
+  `progress` longtext DEFAULT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE `admin_settings` (
   `setting_key` varchar(255) NOT NULL,
   `setting_value` text DEFAULT NULL,
@@ -495,7 +501,7 @@ CREATE TABLE `events_notifications` (
 CREATE TABLE `events_point_ledger` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `user_id` bigint(20) unsigned NOT NULL,
-  `source_type` enum('activity','task','admin','reversal') NOT NULL DEFAULT 'activity',
+  `source_type` enum('activity','task','admin','reversal','wheel') NOT NULL DEFAULT 'activity',
   `source_id` bigint(20) unsigned DEFAULT NULL,
   `activity_type` varchar(80) DEFAULT NULL,
   `points_delta` int(11) NOT NULL DEFAULT 0,
@@ -544,7 +550,7 @@ CREATE TABLE `events_raffle_entries` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `raffle_id` bigint(20) unsigned NOT NULL,
   `user_id` bigint(20) unsigned NOT NULL,
-  `entry_type` enum('manual','admin') NOT NULL DEFAULT 'manual',
+  `entry_type` enum('manual','admin','automatic') NOT NULL DEFAULT 'manual',
   `created_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `idx_events_raffle_entries_raffle_user` (`raffle_id`,`user_id`),

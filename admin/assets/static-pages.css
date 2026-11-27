@@ -1,6 +1,6 @@
 .static-pages-shell {
     display: grid;
-    gap: 16px;
+    gap: var(--ui-admin-section-gap);
 }
 
 .static-pages-commandbar,

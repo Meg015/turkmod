@@ -184,6 +184,15 @@ require_once $projectRoot . '/includes/public-header.php';
                 <input type="search" placeholder="Sohbetlerde ara..." aria-label="Sohbetlerde ara" autocomplete="off" data-messages-sidebar-search-input>
             </div>
 
+            <div class="messages-bulk-actions" data-messages-bulk-actions hidden>
+                <button type="button" data-messages-bulk-toggle aria-expanded="false" aria-controls="messages-bulk-controls"><i class="bi bi-check2-square" aria-hidden="true"></i> Sohbet seç</button>
+                <div class="messages-bulk-controls" id="messages-bulk-controls" data-messages-bulk-controls hidden>
+                    <label><input type="checkbox" data-messages-select-all> Görünenleri seç</label>
+                    <button type="button" data-messages-bulk-delete disabled><i class="bi bi-trash3" aria-hidden="true"></i> Seçilenleri sil</button>
+                    <span class="messages-bulk-count" data-messages-bulk-count aria-live="polite"></span>
+                </div>
+            </div>
+
             <div class="messages-no-results" data-messages-no-results role="status" hidden>
                 <i class="bi bi-search" aria-hidden="true"></i>
                 <strong>Sohbet bulunamadı</strong>
@@ -262,6 +271,8 @@ require_once $projectRoot . '/includes/public-header.php';
                                 <span class="messages-thread-unread"><?= $unreadCount > 99 ? '99+' : $unreadCount ?></span>
                             <?php endif; ?>
                             </a>
+                            <input type="checkbox" class="messages-thread-checkbox" data-messages-thread-select hidden
+                                   aria-label="<?= htmlspecialchars((string) ($threadItem['with_user_name'] ?? 'Kullanıcı'), ENT_QUOTES, 'UTF-8') ?> ile sohbeti seç">
                             <button
                                 type="button"
                                 class="messages-thread-delete"

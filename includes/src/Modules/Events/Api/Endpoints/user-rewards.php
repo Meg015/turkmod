@@ -8,22 +8,23 @@ global $pdo, $baseUri;
 eventsApiMethod(['GET']);
 $userId = eventsApiRequireAuth();
 eventsApiEnsureReady($pdo, 'rewards');
-eventsExpirePendingRewards($pdo);
 
 $pagination = eventsNormalizePagination($_GET);
 $status = trim((string)($_GET['status'] ?? ''));
-$where = 'WHERE user_id = :user_id';
+$statusExpression = eventsRewardStatusExpression();
+$where = 'WHERE ur.user_id = :user_id';
 $params = ['user_id' => $userId];
 if ($status !== '') {
-    $where .= ' AND status = :status';
+    $where .= " AND {$statusExpression} = :status";
     $params['status'] = $status;
 }
 
-$countStmt = $pdo->prepare("SELECT COUNT(*) FROM events_user_rewards {$where}");
+$countStmt = $pdo->prepare("SELECT COUNT(*) FROM events_user_rewards ur {$where}");
 $countStmt->execute($params);
 $count = (int)$countStmt->fetchColumn();
 
-$stmt = $pdo->prepare("SELECT * FROM events_user_rewards {$where} ORDER BY id DESC LIMIT :limit OFFSET :offset");
+$stmt = $pdo->prepare("SELECT ur.*, {$statusExpression} AS status
+    FROM events_user_rewards ur {$where} ORDER BY ur.id DESC LIMIT :limit OFFSET :offset");
 foreach ($params as $key => $value) {
     $stmt->bindValue($key, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
 }
